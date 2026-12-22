@@ -105,7 +105,11 @@ async def validation_exception_handler(request: Request, exc: Exception) -> JSON
         status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
         code="validation_error",
         message="Request validation failed.",
-        details=exc.errors(),
+        # Only location, message and type: never echo raw input back (it may be large
+        # or sensitive, e.g. a password field in a later stage).
+        details=[
+            {"loc": err["loc"], "msg": err["msg"], "type": err["type"]} for err in exc.errors()
+        ],
     )
 
 
