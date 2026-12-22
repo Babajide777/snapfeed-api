@@ -2,6 +2,7 @@
 
 from fastapi import APIRouter
 
-api_v1_router = APIRouter()
+from app.api.v1.routes import posts
 
-# Stage 2: api_v1_router.include_router(posts.router, prefix="/posts", tags=["posts"])
+api_v1_router = APIRouter()
+api_v1_router.include_router(posts.router, prefix="/posts", tags=["posts"])
