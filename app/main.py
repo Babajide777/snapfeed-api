@@ -12,6 +12,7 @@ from app.core.config import Settings, get_settings
 from app.core.exceptions import register_exception_handlers
 from app.core.logging import configure_logging, get_logger
 from app.core.middleware import REQUEST_ID_HEADER, RequestContextMiddleware
+from app.db.session import create_engine, create_sessionmaker
 
 logger = get_logger(__name__)
 
@@ -21,6 +22,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings: Settings = app.state.settings
     logger.info("startup", environment=settings.environment, version=settings.app_version)
     yield
+    await app.state.engine.dispose()
     logger.info("shutdown")
 
 
@@ -37,6 +39,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         openapi_url="/openapi.json" if settings.docs_enabled else None,
     )
     app.state.settings = settings
+    app.state.engine = create_engine(settings)
+    app.state.sessionmaker = create_sessionmaker(app.state.engine)
 
     # Middleware order: the last one added runs first, so request context wraps everything.
     if settings.cors_origins:

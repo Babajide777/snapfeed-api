@@ -1,12 +1,13 @@
 """Unversioned operational endpoints for load balancers and orchestrators.
 
 - /health: liveness, so the process is up. Never touches dependencies.
-- /ready:  readiness, so dependencies are reachable. The database check is added in stage 3.
+- /ready:  readiness, so dependencies (the database) are reachable.
 """
 
-from fastapi import APIRouter, Response, status
+from fastapi import APIRouter, Request, Response, status
 
 from app.api.deps import SettingsDep
+from app.db.session import ping
 from app.schemas.health import HealthResponse, ReadinessResponse
 
 router = APIRouter(tags=["health"])
@@ -24,10 +25,11 @@ async def health() -> HealthResponse:
     responses={status.HTTP_503_SERVICE_UNAVAILABLE: {"model": ReadinessResponse}},
 )
 async def ready(
+    request: Request,
     response: Response,
     settings: SettingsDep,
 ) -> ReadinessResponse:
-    checks: dict[str, bool] = {}  # e.g. {"database": await db_ping()} from stage 3
+    checks = {"database": await ping(request.app.state.engine)}
     is_ready = all(checks.values())
     if not is_ready:
         response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
