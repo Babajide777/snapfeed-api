@@ -8,7 +8,12 @@ from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from pydantic import PostgresDsn
 from sqlalchemy import pool
-from sqlalchemy.ext.asyncio import AsyncConnection, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import (
+    AsyncConnection,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
 
 from app.core.config import Settings
 from app.main import create_app
@@ -66,6 +71,18 @@ async def db_connection() -> AsyncIterator[AsyncConnection]:
         yield connection
         await transaction.rollback()
     await engine.dispose()
+
+
+@pytest.fixture
+async def db_session(db_connection: AsyncConnection) -> AsyncIterator[AsyncSession]:
+    """A session for service and repository tests; commits become savepoint releases."""
+    async with AsyncSession(
+        bind=db_connection,
+        expire_on_commit=False,
+        autoflush=False,
+        join_transaction_mode="create_savepoint",
+    ) as session:
+        yield session
 
 
 @pytest.fixture
