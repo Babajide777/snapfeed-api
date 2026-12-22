@@ -1,10 +1,14 @@
 import os
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 
 import pytest
+from alembic import command
+from alembic.config import Config
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from pydantic import PostgresDsn
+from sqlalchemy import pool
+from sqlalchemy.ext.asyncio import AsyncConnection, async_sessionmaker, create_async_engine
 
 from app.core.config import Settings
 from app.main import create_app
@@ -16,6 +20,26 @@ TEST_DATABASE_URL = os.environ.get(
 )
 if not TEST_DATABASE_URL.rsplit("/", 1)[-1].split("?")[0].endswith("_test"):
     raise RuntimeError(f"Refusing to run tests against non-test database: {TEST_DATABASE_URL}")
+
+
+def alembic_config() -> Config:
+    config = Config("alembic.ini")
+    config.set_main_option("sqlalchemy.url", TEST_DATABASE_URL.replace("%", "%%"))
+    config.attributes["configure_logger"] = False
+    return config
+
+
+@pytest.fixture(scope="session", autouse=True)
+def migrated_database() -> Iterator[None]:
+    """Builds the schema from the real migrations once per run, then tears it down.
+
+    Running downgrade at the end means every test run also proves the migrations reverse.
+    """
+    config = alembic_config()
+    command.downgrade(config, "base")
+    command.upgrade(config, "head")
+    yield
+    command.downgrade(config, "base")
 
 
 @pytest.fixture(scope="session")
@@ -34,8 +58,28 @@ def settings() -> Settings:
 
 
 @pytest.fixture
-def app(settings: Settings) -> FastAPI:
-    return create_app(settings)
+async def db_connection() -> AsyncIterator[AsyncConnection]:
+    """A connection inside an outer transaction that's rolled back after each test."""
+    engine = create_async_engine(TEST_DATABASE_URL, poolclass=pool.NullPool)
+    async with engine.connect() as connection:
+        transaction = await connection.begin()
+        yield connection
+        await transaction.rollback()
+    await engine.dispose()
+
+
+@pytest.fixture
+def app(settings: Settings, db_connection: AsyncConnection) -> FastAPI:
+    app = create_app(settings)
+    # Sessions join the test transaction; their commits become savepoint releases,
+    # so tests run real commit paths and still leave the database untouched.
+    app.state.sessionmaker = async_sessionmaker(
+        bind=db_connection,
+        expire_on_commit=False,
+        autoflush=False,
+        join_transaction_mode="create_savepoint",
+    )
+    return app
 
 
 @pytest.fixture

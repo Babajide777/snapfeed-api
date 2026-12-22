@@ -64,7 +64,7 @@ extend-immutable-calls = ["fastapi.Depends", "fastapi.Query", "fastapi.Path"]
 python_version = "3.13"
 strict = true
 plugins = ["pydantic.mypy"]
-files = ["app", "tests"]
+files = ["app", "tests", "migrations"]
 
 [tool.pydantic-mypy]
 init_forbid_extra = true
@@ -78,6 +78,7 @@ addopts = "-ra --strict-markers --strict-config"
 
 [tool.coverage.run]
 source = ["app"]
+concurrency = ["greenlet", "thread"]
 branch = true
 
 [tool.coverage.report]
