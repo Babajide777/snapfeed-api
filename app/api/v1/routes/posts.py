@@ -1,0 +1,63 @@
+import uuid
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Query, Request, Response, status
+
+from app.api.deps import PostServiceDep, require_json
+from app.api.responses import error_responses
+from app.schemas.pagination import CursorPage
+from app.schemas.post import PostCreate, PostRead
+
+router = APIRouter()
+
+DEFAULT_PAGE_SIZE = 20
+MAX_PAGE_SIZE = 100
+
+
+@router.post(
+    "",
+    response_model=PostRead,
+    status_code=status.HTTP_201_CREATED,
+    summary="Create a post",
+    dependencies=[Depends(require_json)],
+    responses=error_responses(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE),
+)
+async def create_post(
+    data: PostCreate,
+    request: Request,
+    response: Response,
+    service: PostServiceDep,
+) -> PostRead:
+    post = await service.create_post(data)
+    response.headers["Location"] = str(request.url_for("get_post", post_id=post.id))
+    return PostRead.model_validate(post)
+
+
+@router.get(
+    "",
+    response_model=CursorPage[PostRead],
+    summary="List posts, newest first",
+    responses=error_responses(status.HTTP_400_BAD_REQUEST),
+)
+async def list_posts(
+    service: PostServiceDep,
+    limit: Annotated[int, Query(ge=1, le=MAX_PAGE_SIZE)] = DEFAULT_PAGE_SIZE,
+    cursor: Annotated[
+        str | None, Query(max_length=256, description="`next_cursor` from the previous page.")
+    ] = None,
+) -> CursorPage[PostRead]:
+    page = await service.list_posts(limit=limit, cursor=cursor)
+    return CursorPage[PostRead](
+        items=[PostRead.model_validate(post) for post in page.items],
+        next_cursor=page.next_cursor,
+    )
+
+
+@router.get(
+    "/{post_id}",
+    response_model=PostRead,
+    summary="Get a post",
+    responses=error_responses(status.HTTP_404_NOT_FOUND),
+)
+async def get_post(post_id: uuid.UUID, service: PostServiceDep) -> PostRead:
+    return PostRead.model_validate(await service.get_post(post_id))

@@ -11,34 +11,53 @@ A production-grade media-sharing API: posts with image and video uploads, JWT au
 | Stage | Scope | Status |
 |---|---|---|
 | 1 | Project scaffold: config, logging, error handling, health checks, tests, CI | ✅ |
-| 2 | Posts API with schemas | ⏳ |
-| 3 | PostgreSQL persistence and migrations | ⏳ |
-| 4 | Media upload and post deletion | ⏳ |
-| 5 | JWT authentication | ⏳ |
-| 6 | Owner-scoped authorisation | ⏳ |
-| 7 | Containerised API | ⏳ |
-| 8 | Streamlit frontend | ⏳ |
-| 9 | Streaming AI captions | ⏳ |
+| 2 | Posts API on PostgreSQL: async SQLAlchemy, Alembic, cursor pagination | ✅ |
+| 3 | Media upload and post deletion | ⏳ |
+| 4 | JWT authentication | ⏳ |
+| 5 | Owner-scoped authorisation | ⏳ |
+| 6 | Containerised API | ⏳ |
+| 7 | Streamlit frontend | ⏳ |
+| 8 | Streaming AI captions | ⏳ |
 
 ## Getting started
 
-Requires [uv](https://docs.astral.sh/uv/) (it installs Python 3.13 for you).
+Requires [uv](https://docs.astral.sh/uv/) (it installs Python 3.13 for you) and Docker.
 
 ```bash
 uv sync
 cp .env.example .env
+docker compose up -d db            # Postgres 17, plus a snapfeed_test database
+uv run alembic upgrade head        # apply migrations
 uv run uvicorn app.main:app --reload
 ```
 
 - API docs: http://localhost:8000/docs
 - Liveness: `GET /health`
-- Readiness: `GET /ready`
+- Readiness: `GET /ready` (checks the database)
+
+## API
+
+| Method | Path | Description |
+|---|---|---|
+| `POST` | `/api/v1/posts` | Create a post. Returns `201` with a `Location` header. |
+| `GET` | `/api/v1/posts?limit=20&cursor=…` | Newest-first feed with keyset pagination. Pass `next_cursor` back as `cursor`. |
+| `GET` | `/api/v1/posts/{post_id}` | Fetch one post. |
+
+## Migrations
+
+```bash
+uv run alembic revision --autogenerate -m "describe the change"   # then review the file
+uv run alembic upgrade head
+uv run alembic downgrade -1
+```
+
+CI fails if a model changes without a matching migration.
 
 ## Development
 
 ```bash
 uv run pre-commit install        # run lint, format and type checks on every commit
-uv run pytest --cov              # tests with coverage (CI fails below 90%)
+uv run pytest --cov              # needs the Compose db; CI fails below 90% coverage
 uv run ruff check . && uv run ruff format .
 uv run mypy
 ```
@@ -54,11 +73,13 @@ app/
 │   └── v1/
 │       ├── router.py  # aggregates v1 resource routers
 │       └── routes/    # one module per resource
-├── core/              # config, logging, middleware, exceptions
+├── core/              # config, logging, middleware, exceptions, pagination
+├── db/                # declarative base, engine and session
 ├── models/            # SQLAlchemy ORM models
 ├── repositories/      # data-access layer
 ├── schemas/           # Pydantic request and response models
 └── services/          # business logic
+migrations/            # Alembic environment and revisions
 tests/                 # mirrors app/
 ```
 
@@ -67,6 +88,8 @@ tests/                 # mirrors app/
 - **Errors** share one envelope: `{"error": {"code", "message", "details", "request_id"}}`.
 - **Request IDs**: every response carries `X-Request-ID`. A valid incoming one is reused, and the ID appears in every log line.
 - **Logging**: structured JSON in deployed environments, console output locally (`LOG_JSON=false`).
+- **Transactions**: repositories flush and services commit, so one request is one unit of work.
+- **Tests** run against real Postgres. The schema is built from the migrations, each test runs in a rolled-back transaction, and the suite refuses to run against any database not named `*_test`.
 - **Config** comes only from environment variables. See `.env.example`.
 - **Commits** follow [Conventional Commits](https://www.conventionalcommits.org/).
 

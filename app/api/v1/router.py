@@ -1,7 +1,15 @@
 """Aggregates every v1 resource router. New resources are included here."""
 
-from fastapi import APIRouter
+from fastapi import APIRouter, status
 
-api_v1_router = APIRouter()
+from app.api.responses import error_responses
+from app.api.v1.routes import posts
 
-# Stage 2: api_v1_router.include_router(posts.router, prefix="/posts", tags=["posts"])
+# Every v1 route can return these; documenting 422 here also replaces FastAPI's
+# default {"detail": [...]} schema, which our handlers never send.
+api_v1_router = APIRouter(
+    responses=error_responses(
+        status.HTTP_422_UNPROCESSABLE_CONTENT, status.HTTP_500_INTERNAL_SERVER_ERROR
+    )
+)
+api_v1_router.include_router(posts.router, prefix="/posts", tags=["posts"])

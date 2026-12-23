@@ -71,7 +71,15 @@ async def test_app_error_and_unhandled_error_envelopes(app: FastAPI) -> None:
     assert "kaboom" not in boom_resp.text  # internals never leak
 
     assert invalid_resp.status_code == 422
-    assert invalid_resp.json()["error"]["code"] == "validation_error"
+    invalid_error = invalid_resp.json()["error"]
+    assert invalid_error["code"] == "validation_error"
+    assert invalid_error["details"] == [
+        {
+            "loc": ["path", "n"],
+            "msg": "Input should be a valid integer, unable to parse string as an integer",
+            "type": "int_parsing",
+        }
+    ]
 
 
 async def test_docs_disabled_in_production() -> None:

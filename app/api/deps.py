@@ -3,8 +3,12 @@
 from typing import Annotated
 
 from fastapi import Depends, Request
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
+from app.core.exceptions import UnsupportedMediaTypeError
+from app.db.session import get_session
+from app.services.post import PostService
 
 
 def get_app_settings(request: Request) -> Settings:
@@ -14,3 +18,20 @@ def get_app_settings(request: Request) -> Settings:
 
 
 SettingsDep = Annotated[Settings, Depends(get_app_settings)]
+SessionDep = Annotated[AsyncSession, Depends(get_session)]
+
+
+def get_post_service(session: SessionDep) -> PostService:
+    return PostService(session)
+
+
+PostServiceDep = Annotated[PostService, Depends(get_post_service)]
+
+
+def require_json(request: Request) -> None:
+    """Rejects non-JSON bodies with 415 instead of a misleading 422."""
+    media_type = request.headers.get("content-type", "").split(";")[0].strip().lower()
+    if media_type != "application/json":
+        raise UnsupportedMediaTypeError(
+            "Request body must be JSON.", details={"expected": "application/json"}
+        )
