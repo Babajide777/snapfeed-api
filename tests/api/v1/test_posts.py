@@ -3,6 +3,8 @@ import uuid
 import pytest
 from httpx import AsyncClient
 
+from app.schemas.error import ErrorResponse
+
 pytestmark = pytest.mark.anyio
 
 POSTS = "/api/v1/posts"
@@ -117,3 +119,27 @@ async def test_list_posts_rejects_invalid_cursor(client: AsyncClient) -> None:
 async def test_writes_are_isolated_between_tests(client: AsyncClient) -> None:
     """Every test starts with an empty table because each runs in a rolled-back transaction."""
     assert (await client.get(POSTS)).json()["items"] == []
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [{"Content-Type": "text/plain"}, {"Content-Type": "application/x-www-form-urlencoded"}, {}],
+)
+async def test_create_post_rejects_non_json_body(
+    client: AsyncClient, headers: dict[str, str]
+) -> None:
+    response = await client.post(POSTS, content=b'{"caption": "hi"}', headers=headers)
+
+    assert response.status_code == 415
+    ErrorResponse.model_validate(response.json())
+    assert response.json()["error"]["code"] == "unsupported_media_type"
+
+
+async def test_create_post_accepts_json_with_charset(client: AsyncClient) -> None:
+    response = await client.post(
+        POSTS,
+        content=b'{"caption": "hi"}',
+        headers={"Content-Type": "application/json; charset=utf-8"},
+    )
+
+    assert response.status_code == 201

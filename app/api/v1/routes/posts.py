@@ -1,9 +1,10 @@
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Query, Request, Response, status
+from fastapi import APIRouter, Depends, Query, Request, Response, status
 
-from app.api.deps import PostServiceDep
+from app.api.deps import PostServiceDep, require_json
+from app.api.responses import error_responses
 from app.schemas.pagination import CursorPage
 from app.schemas.post import PostCreate, PostRead
 
@@ -18,6 +19,8 @@ MAX_PAGE_SIZE = 100
     response_model=PostRead,
     status_code=status.HTTP_201_CREATED,
     summary="Create a post",
+    dependencies=[Depends(require_json)],
+    responses=error_responses(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE),
 )
 async def create_post(
     data: PostCreate,
@@ -30,7 +33,12 @@ async def create_post(
     return PostRead.model_validate(post)
 
 
-@router.get("", response_model=CursorPage[PostRead], summary="List posts, newest first")
+@router.get(
+    "",
+    response_model=CursorPage[PostRead],
+    summary="List posts, newest first",
+    responses=error_responses(status.HTTP_400_BAD_REQUEST),
+)
 async def list_posts(
     service: PostServiceDep,
     limit: Annotated[int, Query(ge=1, le=MAX_PAGE_SIZE)] = DEFAULT_PAGE_SIZE,
@@ -49,7 +57,7 @@ async def list_posts(
     "/{post_id}",
     response_model=PostRead,
     summary="Get a post",
-    responses={status.HTTP_404_NOT_FOUND: {"description": "Post not found"}},
+    responses=error_responses(status.HTTP_404_NOT_FOUND),
 )
 async def get_post(post_id: uuid.UUID, service: PostServiceDep) -> PostRead:
     return PostRead.model_validate(await service.get_post(post_id))
