@@ -1,15 +1,20 @@
 name: snapfeed
 
+# Local development only. Values come from .env (see .env.example); `:?` stops
+# Compose with an error when a required secret is missing, instead of silently
+# falling back to a known default. Ports bind to 127.0.0.1 so nothing is
+# reachable from other machines on your network.
+
 services:
   db:
     image: postgres:17-alpine
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-snapfeed}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-snapfeed}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
       POSTGRES_DB: ${POSTGRES_DB:-snapfeed}
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
       # Creates the separate test database on first start.
@@ -20,5 +25,29 @@ services:
       timeout: 3s
       retries: 10
 
+  # Database GUI at http://localhost:5050. Opt-in: docker compose --profile tools up -d
+  pgadmin:
+    image: dpage/pgadmin4:9
+    profiles: ["tools"]
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      # Desktop mode: single local user, no login page or master password, so these
+      # two are never used to sign in (the image just requires them to be set).
+      # Access is restricted by the 127.0.0.1 port binding below.
+      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_EMAIL:-dev@snapfeed.local}
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_PASSWORD:-unused-in-desktop-mode}
+      PGADMIN_CONFIG_SERVER_MODE: "False"
+      PGADMIN_CONFIG_MASTER_PASSWORD_REQUIRED: "False"
+    ports:
+      - "127.0.0.1:${PGADMIN_PORT:-5050}:80"
+    volumes:
+      - pgadmin:/var/lib/pgadmin
+      # Pre-registers the Compose database. Holds no password.
+      - ./docker/pgadmin/servers.json:/pgadmin4/servers.json:ro
+
 volumes:
   pgdata:
+  pgadmin:

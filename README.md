@@ -25,7 +25,7 @@ Requires [uv](https://docs.astral.sh/uv/) (it installs Python 3.13 for you) and 
 
 ```bash
 uv sync
-cp .env.example .env
+cp .env.example .env               # set POSTGRES_PASSWORD; Compose won't start without it
 docker compose up -d db            # Postgres 17, plus a snapfeed_test database
 uv run alembic upgrade head        # apply migrations
 uv run uvicorn app.main:app --reload
@@ -34,6 +34,17 @@ uv run uvicorn app.main:app --reload
 - API docs: http://localhost:8000/docs
 - Liveness: `GET /health`
 - Readiness: `GET /ready` (checks the database)
+
+### Database GUI (pgAdmin)
+
+```bash
+docker compose --profile tools up -d    # starts pgAdmin alongside the database
+```
+
+Open http://localhost:5050 → **Servers → Snapfeed (local)** (pre-registered; enter the
+`POSTGRES_PASSWORD` once and tick *Save password*). Browse rows with right-click on a
+table → **View/Edit Data → All Rows**. pgAdmin only starts when you pass `--profile tools`,
+and every Compose port is bound to `127.0.0.1`.
 
 ## API
 
