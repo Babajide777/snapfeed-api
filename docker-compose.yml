@@ -37,7 +37,7 @@ services:
       # Desktop mode: single local user, no login page or master password, so these
       # two are never used to sign in (the image just requires them to be set).
       # Access is restricted by the 127.0.0.1 port binding below.
-      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_EMAIL:-dev@snapfeed.local}
+      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_EMAIL:-admin@example.com}
       PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_PASSWORD:-unused-in-desktop-mode}
       PGADMIN_CONFIG_SERVER_MODE: "False"
       PGADMIN_CONFIG_MASTER_PASSWORD_REQUIRED: "False"
