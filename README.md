@@ -2,9 +2,9 @@
 
 [![CI](https://github.com/Babajide777/snapfeed-api/actions/workflows/ci.yml/badge.svg)](https://github.com/Babajide777/snapfeed-api/actions/workflows/ci.yml)
 
-A production-grade media-sharing API: posts with image and video uploads, JWT authentication, and streaming AI-generated captions.
+A production-grade media-sharing API: image and video posts stored on Cloudinary, JWT authentication, and streaming AI-generated captions.
 
-**Stack:** FastAPI · Pydantic v2 · async SQLAlchemy · PostgreSQL · Alembic · ImageKit · Docker · uv
+**Stack:** FastAPI · Pydantic v2 · async SQLAlchemy · PostgreSQL · Alembic · Cloudinary · Docker · uv
 
 ## Status
 
@@ -12,7 +12,7 @@ A production-grade media-sharing API: posts with image and video uploads, JWT au
 |---|---|---|
 | 1 | Project scaffold: config, logging, error handling, health checks, tests, CI | ✅ |
 | 2 | Posts API on PostgreSQL: async SQLAlchemy, Alembic, cursor pagination | ✅ |
-| 3 | Media upload and post deletion | ⏳ |
+| 3 | Image and video uploads (Cloudinary) and post deletion | ✅ |
 | 4 | JWT authentication | ⏳ |
 | 5 | Owner-scoped authorisation | ⏳ |
 | 6 | Containerised API | ⏳ |
@@ -25,7 +25,7 @@ Requires [uv](https://docs.astral.sh/uv/) (it installs Python 3.13 for you) and 
 
 ```bash
 uv sync
-cp .env.example .env               # set POSTGRES_PASSWORD; Compose won't start without it
+cp .env.example .env               # set POSTGRES_PASSWORD and the CLOUDINARY_* keys
 docker compose up -d db            # Postgres 17, plus a snapfeed_test database
 uv run alembic upgrade head        # apply migrations
 uv run uvicorn app.main:app --reload
@@ -50,9 +50,21 @@ and every Compose port is bound to `127.0.0.1`.
 
 | Method | Path | Description |
 |---|---|---|
-| `POST` | `/api/v1/posts` | Create a post. Returns `201` with a `Location` header. |
+| `POST` | `/api/v1/posts` | Multipart upload: `file` (required) and `caption` (optional). Returns `201` with a `Location` header. |
 | `GET` | `/api/v1/posts?limit=20&cursor=…` | Newest-first feed with keyset pagination. Pass `next_cursor` back as `cursor`. |
 | `GET` | `/api/v1/posts/{post_id}` | Fetch one post. |
+| `DELETE` | `/api/v1/posts/{post_id}` | Delete a post and its file. Returns `204`. |
+
+```bash
+curl -F "file=@photo.jpg" -F "caption=Sunset over the Pennines" http://localhost:8000/api/v1/posts
+```
+
+### Media uploads
+
+- **Types:** JPEG, PNG, GIF, WebP, MP4, MOV and WebM. The type is detected from the file's bytes; its name and declared Content-Type are ignored.
+- **Limits:** 10 MB per image and 100 MB per video by default (`MAX_IMAGE_BYTES`, `MAX_VIDEO_BYTES`). Bodies over the largest limit are refused with `413` before they're read.
+- **Consistency:** the file is uploaded first, then the post is saved; if saving fails, the file is deleted. Deleting a post removes the row first, then the file, so a post never points at missing media.
+- **Storage** sits behind a `MediaStorage` interface (`app/storage/`), so Cloudinary can be swapped out without touching the posts code.
 
 ## Migrations
 
