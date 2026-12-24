@@ -1,36 +1,100 @@
+import io
 import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.exceptions import NotFoundError
+from app.core.config import Settings
+from app.core.exceptions import NotFoundError, StorageError
 from app.models.post import Post
 from app.schemas.post import PostCreate
 from app.services.post import PostService
+from app.storage.base import MediaType
+from tests import factories as f
+from tests.fakes import InMemoryMediaStorage
 
 pytestmark = pytest.mark.anyio
 
 
-async def test_create_post_persists_and_sets_timestamps(db_session: AsyncSession) -> None:
-    service = PostService(db_session)
+@pytest.fixture
+def service(
+    db_session: AsyncSession, media_storage: InMemoryMediaStorage, settings: Settings
+) -> PostService:
+    return PostService(db_session, media_storage, settings)
 
-    post = await service.create_post(PostCreate(caption="  Hello Bradford  "))
+
+async def test_create_post_uploads_then_persists(
+    service: PostService, media_storage: InMemoryMediaStorage
+) -> None:
+    post = await service.create_post(
+        PostCreate(caption="  Hello Bradford  "), file=io.BytesIO(f.MP4), filename="clip.mp4"
+    )
 
     assert post.caption == "Hello Bradford"
-    assert post.created_at is not None
+    assert post.media_type is MediaType.VIDEO
+    assert post.media_public_id in media_storage.files
     assert post.created_at.tzinfo is not None
     assert (await service.get_post(post.id)).id == post.id
 
 
-async def test_get_post_raises_not_found(db_session: AsyncSession) -> None:
+async def test_create_post_stores_blank_caption_as_null(service: PostService) -> None:
+    post = await service.create_post(
+        PostCreate(caption="   "), file=io.BytesIO(f.PNG), filename="a.png"
+    )
+
+    assert post.caption is None
+
+
+async def test_failed_upload_writes_nothing(
+    service: PostService, media_storage: InMemoryMediaStorage, db_session: AsyncSession
+) -> None:
+    media_storage.fail_uploads = True
+
+    with pytest.raises(StorageError):
+        await service.create_post(PostCreate(), file=io.BytesIO(f.PNG), filename="a.png")
+
+    assert (await db_session.scalars(select(Post))).all() == []
+
+
+async def test_failed_insert_deletes_the_uploaded_file(
+    service: PostService, media_storage: InMemoryMediaStorage, db_session: AsyncSession
+) -> None:
+    existing = f.build_post(media_public_id="snapfeed/posts/test-1")
+    db_session.add(existing)
+    await db_session.flush()
+
+    # The fake hands out "snapfeed/posts/test-1" first, so the insert hits the unique key.
+    with pytest.raises(Exception, match="uq_posts_media_public_id"):
+        await service.create_post(PostCreate(), file=io.BytesIO(f.PNG), filename="a.png")
+
+    assert media_storage.deleted == ["snapfeed/posts/test-1"]
+
+
+async def test_failed_insert_survives_a_failing_cleanup(
+    service: PostService, media_storage: InMemoryMediaStorage, db_session: AsyncSession
+) -> None:
+    db_session.add(f.build_post(media_public_id="snapfeed/posts/test-1"))
+    await db_session.flush()
+    media_storage.fail_deletes = True
+
+    # The original database error still surfaces, not the cleanup failure.
+    with pytest.raises(Exception, match="uq_posts_media_public_id"):
+        await service.create_post(PostCreate(), file=io.BytesIO(f.PNG), filename="a.png")
+
+
+async def test_get_post_raises_not_found(service: PostService) -> None:
     with pytest.raises(NotFoundError):
-        await PostService(db_session).get_post(uuid.uuid4())
+        await service.get_post(uuid.uuid4())
 
 
-async def test_list_posts_pages_through_everything_once(db_session: AsyncSession) -> None:
-    service = PostService(db_session)
-    created = {(await service.create_post(PostCreate(caption=f"post {i}"))).id for i in range(5)}
+async def test_list_posts_pages_through_everything_once(
+    service: PostService, db_session: AsyncSession
+) -> None:
+    posts = [f.build_post() for _ in range(5)]
+    db_session.add_all(posts)
+    await db_session.flush()
 
     seen: list[uuid.UUID] = []
     cursor: str | None = None
@@ -45,22 +109,24 @@ async def test_list_posts_pages_through_everything_once(db_session: AsyncSession
 
     assert pages == 3
     assert len(seen) == len(set(seen)) == 5
-    assert set(seen) == created
+    assert set(seen) == {p.id for p in posts}
 
 
-async def test_list_posts_empty(db_session: AsyncSession) -> None:
-    page = await PostService(db_session).list_posts(limit=10)
+async def test_list_posts_empty(service: PostService) -> None:
+    page = await service.list_posts(limit=10)
 
     assert list(page.items) == []
     assert page.next_cursor is None
 
 
-async def test_list_posts_returns_newest_first(db_session: AsyncSession) -> None:
+async def test_list_posts_returns_newest_first(
+    service: PostService, db_session: AsyncSession
+) -> None:
     base = datetime(2026, 1, 1, tzinfo=UTC)
     for days in (0, 2, 1):
-        db_session.add(Post(caption=f"day {days}", created_at=base + timedelta(days=days)))
+        db_session.add(f.build_post(caption=f"day {days}", created_at=base + timedelta(days=days)))
     await db_session.flush()
 
-    page = await PostService(db_session).list_posts(limit=10)
+    page = await service.list_posts(limit=10)
 
     assert [p.caption for p in page.items] == ["day 2", "day 1", "day 0"]

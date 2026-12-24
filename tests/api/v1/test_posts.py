@@ -1,63 +1,170 @@
 import uuid
+from typing import Any
 
 import pytest
+from fastapi import FastAPI
 from httpx import AsyncClient
 
 from app.schemas.error import ErrorResponse
+from tests import factories as f
+from tests.fakes import InMemoryMediaStorage
 
 pytestmark = pytest.mark.anyio
 
 POSTS = "/api/v1/posts"
 
 
-async def _create(client: AsyncClient, caption: str) -> dict[str, str]:
-    response = await client.post(POSTS, json={"caption": caption})
-    assert response.status_code == 201
-    body: dict[str, str] = response.json()
+async def _upload(
+    client: AsyncClient,
+    data: bytes = f.PNG,
+    *,
+    filename: str = "photo.png",
+    content_type: str = "image/png",
+    caption: str | None = None,
+) -> Any:
+    form = {"caption": caption} if caption is not None else {}
+    return await client.post(POSTS, files={"file": (filename, data, content_type)}, data=form)
+
+
+async def _create(client: AsyncClient, caption: str | None = "Hello") -> dict[str, Any]:
+    response = await _upload(client, caption=caption)
+    assert response.status_code == 201, response.text
+    body: dict[str, Any] = response.json()
     return body
 
 
-async def test_create_post(client: AsyncClient) -> None:
-    response = await client.post(POSTS, json={"caption": "  First light  "})
+# ---------------------------------------------------------------- create
+
+
+async def test_create_image_post(client: AsyncClient, media_storage: InMemoryMediaStorage) -> None:
+    response = await _upload(client, caption="  First light  ")
 
     assert response.status_code == 201
     body = response.json()
     assert body["caption"] == "First light"
     assert uuid.UUID(body["id"])
-    assert body["created_at"] and body["updated_at"]
+    assert body["media"] == {
+        "url": "https://res.cloudinary.test/image/upload/snapfeed/posts/test-1.png",
+        "type": "image",
+        "format": "png",
+        "bytes": len(f.PNG),
+        "width": 1,
+        "height": 1,
+        "duration_seconds": None,
+    }
     assert response.headers["Location"] == f"http://test{POSTS}/{body['id']}"
+    assert list(media_storage.files) == ["snapfeed/posts/test-1"]
+
+
+async def test_create_video_post(client: AsyncClient) -> None:
+    response = await _upload(client, f.MP4, filename="clip.mp4", content_type="video/mp4")
+
+    assert response.status_code == 201
+    media = response.json()["media"]
+    assert media["type"] == "video"
+    assert media["duration_seconds"] == 1.5
+
+
+@pytest.mark.parametrize("caption", [None, "", "   "])
+async def test_caption_is_optional(client: AsyncClient, caption: str | None) -> None:
+    response = await _upload(client, caption=caption)
+
+    assert response.status_code == 201
+    assert response.json()["caption"] is None
+
+
+async def test_caption_max_length(client: AsyncClient) -> None:
+    assert (await _upload(client, caption="x" * 2200)).status_code == 201
+
+    too_long = await _upload(client, caption="x" * 2201)
+    assert too_long.status_code == 422
+    assert too_long.json()["error"]["code"] == "validation_error"
+
+
+async def test_type_comes_from_bytes_not_the_declared_content_type(
+    client: AsyncClient, media_storage: InMemoryMediaStorage
+) -> None:
+    # A PDF renamed to .png and labelled image/png is still a PDF.
+    response = await _upload(client, f.PDF, filename="evil.png", content_type="image/png")
+
+    assert response.status_code == 415
+    error = ErrorResponse.model_validate(response.json()).error
+    assert error.code == "unsupported_media_type"
+    assert error.details is not None
+    assert "image/png" in error.details["allowed"]
+    assert media_storage.files == {}
+
+
+async def test_rejects_empty_file(client: AsyncClient) -> None:
+    response = await _upload(client, b"")
+
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "empty_file"
+
+
+async def test_rejects_oversized_file_before_uploading(
+    app: FastAPI, client: AsyncClient, media_storage: InMemoryMediaStorage
+) -> None:
+    app.state.settings = app.state.settings.model_copy(update={"max_image_bytes": 10})
+
+    response = await _upload(client)
+
+    assert response.status_code == 413
+    assert response.json()["error"]["details"]["max_bytes"] == 10
+    assert media_storage.files == {}
+
+
+async def test_requires_a_file(client: AsyncClient) -> None:
+    response = await client.post(POSTS, data={"caption": "no file"}, files={"x": ("x", b"x")})
+
+    assert response.status_code == 422
+    assert response.json()["error"]["details"][0]["loc"] == ["body", "file"]
 
 
 @pytest.mark.parametrize(
-    "payload",
+    ("content", "headers"),
     [
-        {},
-        {"caption": ""},
-        {"caption": "   "},
-        {"caption": "x" * 2201},
-        {"caption": 123},
-        {"caption": "ok", "unexpected": "field"},
+        (b'{"caption": "hi"}', {"Content-Type": "application/json"}),
+        (b"caption=hi", {"Content-Type": "application/x-www-form-urlencoded"}),
+        (b"hi", {}),
     ],
 )
-async def test_create_post_rejects_invalid_payloads(
-    client: AsyncClient, payload: dict[str, object]
+async def test_rejects_non_multipart_bodies(
+    client: AsyncClient, content: bytes, headers: dict[str, str]
 ) -> None:
-    response = await client.post(POSTS, json=payload)
+    response = await client.post(POSTS, content=content, headers=headers)
 
-    assert response.status_code == 422
-    error = response.json()["error"]
-    assert error["code"] == "validation_error"
-    assert all("input" not in detail for detail in error["details"])
+    assert response.status_code == 415
+    assert response.json()["error"]["details"] == {"expected": "multipart/form-data"}
 
 
-async def test_create_post_accepts_max_length_caption(client: AsyncClient) -> None:
-    response = await client.post(POSTS, json={"caption": "x" * 2200})
+async def test_storage_failure_returns_502(
+    client: AsyncClient, media_storage: InMemoryMediaStorage
+) -> None:
+    media_storage.fail_uploads = True
 
-    assert response.status_code == 201
+    response = await _upload(client)
+
+    assert response.status_code == 502
+    assert response.json()["error"]["code"] == "storage_error"
+
+
+async def test_unconfigured_storage_returns_503(app: FastAPI, client: AsyncClient) -> None:
+    from app.storage.unconfigured import UnconfiguredStorage  # noqa: PLC0415
+
+    app.state.media_storage = UnconfiguredStorage()
+
+    response = await _upload(client)
+
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "storage_unavailable"
+
+
+# ---------------------------------------------------------------- read
 
 
 async def test_get_post(client: AsyncClient) -> None:
-    created = await _create(client, "Hello")
+    created = await _create(client)
 
     response = await client.get(f"{POSTS}/{created['id']}")
 
@@ -119,27 +226,3 @@ async def test_list_posts_rejects_invalid_cursor(client: AsyncClient) -> None:
 async def test_writes_are_isolated_between_tests(client: AsyncClient) -> None:
     """Every test starts with an empty table because each runs in a rolled-back transaction."""
     assert (await client.get(POSTS)).json()["items"] == []
-
-
-@pytest.mark.parametrize(
-    "headers",
-    [{"Content-Type": "text/plain"}, {"Content-Type": "application/x-www-form-urlencoded"}, {}],
-)
-async def test_create_post_rejects_non_json_body(
-    client: AsyncClient, headers: dict[str, str]
-) -> None:
-    response = await client.post(POSTS, content=b'{"caption": "hi"}', headers=headers)
-
-    assert response.status_code == 415
-    ErrorResponse.model_validate(response.json())
-    assert response.json()["error"]["code"] == "unsupported_media_type"
-
-
-async def test_create_post_accepts_json_with_charset(client: AsyncClient) -> None:
-    response = await client.post(
-        POSTS,
-        content=b'{"caption": "hi"}',
-        headers={"Content-Type": "application/json; charset=utf-8"},
-    )
-
-    assert response.status_code == 201

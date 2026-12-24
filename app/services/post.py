@@ -3,14 +3,21 @@
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import BinaryIO
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import Settings
 from app.core.exceptions import NotFoundError
+from app.core.logging import get_logger
 from app.core.pagination import decode_cursor, encode_cursor
 from app.models.post import Post
 from app.repositories.post import PostRepository
 from app.schemas.post import PostCreate
+from app.services.media import validate_upload
+from app.storage.base import MediaStorage, StoredMedia
+
+logger = get_logger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -20,13 +27,23 @@ class PostPage:
 
 
 class PostService:
-    def __init__(self, session: AsyncSession) -> None:
+    def __init__(self, session: AsyncSession, storage: MediaStorage, settings: Settings) -> None:
         self.session = session
+        self.storage = storage
+        self.settings = settings
         self.posts = PostRepository(session)
 
-    async def create_post(self, data: PostCreate) -> Post:
-        post = await self.posts.add(Post(caption=data.caption))
-        await self.session.commit()
+    async def create_post(self, data: PostCreate, *, file: BinaryIO, filename: str) -> Post:
+        detected = validate_upload(file, self.settings)
+        media = await self.storage.upload(file, filename=filename, media_type=detected.media_type)
+        try:
+            post = await self.posts.add(_post_from(data, media))
+            await self.session.commit()
+        except Exception:
+            # The file is stored but the post isn't: remove the orphan, then re-raise.
+            await self.session.rollback()
+            await self._delete_media_quietly(media)
+            raise
         return post
 
     async def get_post(self, post_id: uuid.UUID) -> Post:
@@ -42,3 +59,24 @@ class PostService:
         items, has_more = rows[:limit], len(rows) > limit
         next_cursor = encode_cursor(items[-1].created_at, items[-1].id) if has_more else None
         return PostPage(items=items, next_cursor=next_cursor)
+
+    async def _delete_media_quietly(self, media: StoredMedia) -> None:
+        try:
+            await self.storage.delete(media.public_id, media_type=media.media_type)
+        except Exception:
+            # Never mask the original error. The log line is the cleanup record.
+            logger.exception("orphaned_media", public_id=media.public_id)
+
+
+def _post_from(data: PostCreate, media: StoredMedia) -> Post:
+    return Post(
+        caption=data.caption,
+        media_public_id=media.public_id,
+        media_url=media.url,
+        media_type=media.media_type,
+        media_format=media.format,
+        media_bytes=media.bytes,
+        media_width=media.width,
+        media_height=media.height,
+        media_duration_seconds=media.duration_seconds,
+    )

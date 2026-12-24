@@ -16,6 +16,8 @@ _DESCRIPTIONS: dict[int, str] = {
     status.HTTP_415_UNSUPPORTED_MEDIA_TYPE: "Unsupported media type",
     status.HTTP_422_UNPROCESSABLE_CONTENT: "Validation error",
     status.HTTP_500_INTERNAL_SERVER_ERROR: "Unexpected server error",
+    status.HTTP_502_BAD_GATEWAY: "Media storage failed",
+    status.HTTP_503_SERVICE_UNAVAILABLE: "Media storage not configured",
 }
 
 
