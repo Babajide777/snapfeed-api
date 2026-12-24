@@ -57,9 +57,12 @@ class Settings(BaseSettings):
             self.cloudinary_cloud_name and self.cloudinary_api_key and self.cloudinary_api_secret
         )
 
+    # Headroom for multipart boundaries and form fields around the largest file.
+    request_body_overhead_bytes: int = Field(default=1024 * 1024, ge=0)
+
     @property
-    def max_upload_bytes(self) -> int:
-        return max(self.max_image_bytes, self.max_video_bytes)
+    def max_request_body_bytes(self) -> int:
+        return max(self.max_image_bytes, self.max_video_bytes) + self.request_body_overhead_bytes
 
     @property
     def docs_enabled(self) -> bool:
