@@ -223,6 +223,27 @@ async def test_list_posts_rejects_invalid_cursor(client: AsyncClient) -> None:
     assert response.json()["error"]["code"] == "invalid_cursor"
 
 
+# ---------------------------------------------------------------- delete
+
+
+async def test_delete_post(client: AsyncClient, media_storage: InMemoryMediaStorage) -> None:
+    created = await _create(client)
+
+    response = await client.delete(f"{POSTS}/{created['id']}")
+
+    assert response.status_code == 204
+    assert response.content == b""
+    assert (await client.get(f"{POSTS}/{created['id']}")).status_code == 404
+    assert media_storage.files == {}
+
+
+async def test_delete_post_not_found(client: AsyncClient) -> None:
+    response = await client.delete(f"{POSTS}/{uuid.uuid4()}")
+
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "not_found"
+
+
 async def test_writes_are_isolated_between_tests(client: AsyncClient) -> None:
     """Every test starts with an empty table because each runs in a rolled-back transaction."""
     assert (await client.get(POSTS)).json()["items"] == []

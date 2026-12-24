@@ -41,6 +41,7 @@ def test_every_documented_v1_error_uses_the_envelope(spec: dict[str, Any]) -> No
         ("/api/v1/posts", "post", {"201", "400", "413", "415", "422", "500", "502", "503"}),
         ("/api/v1/posts", "get", {"200", "400", "422", "500"}),
         ("/api/v1/posts/{post_id}", "get", {"200", "404", "422", "500"}),
+        ("/api/v1/posts/{post_id}", "delete", {"204", "404", "422", "500"}),
     ],
 )
 def test_routes_document_their_status_codes(

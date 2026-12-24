@@ -130,3 +130,32 @@ async def test_list_posts_returns_newest_first(
     page = await service.list_posts(limit=10)
 
     assert [p.caption for p in page.items] == ["day 2", "day 1", "day 0"]
+
+
+async def test_delete_post_removes_row_then_media(
+    service: PostService, media_storage: InMemoryMediaStorage
+) -> None:
+    post = await service.create_post(PostCreate(), file=io.BytesIO(f.PNG), filename="a.png")
+
+    await service.delete_post(post.id)
+
+    with pytest.raises(NotFoundError):
+        await service.get_post(post.id)
+    assert media_storage.deleted == [post.media_public_id]
+
+
+async def test_delete_post_succeeds_even_if_media_cleanup_fails(
+    service: PostService, media_storage: InMemoryMediaStorage
+) -> None:
+    post = await service.create_post(PostCreate(), file=io.BytesIO(f.PNG), filename="a.png")
+    media_storage.fail_deletes = True
+
+    await service.delete_post(post.id)  # orphaned file is logged, not raised
+
+    with pytest.raises(NotFoundError):
+        await service.get_post(post.id)
+
+
+async def test_delete_missing_post_raises_not_found(service: PostService) -> None:
+    with pytest.raises(NotFoundError):
+        await service.delete_post(uuid.uuid4())

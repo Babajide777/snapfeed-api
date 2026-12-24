@@ -52,6 +52,24 @@ class PostService:
             raise NotFoundError("Post not found.", details={"post_id": str(post_id)})
         return post
 
+    async def delete_post(self, post_id: uuid.UUID) -> None:
+        """Delete the row first, then the file.
+
+        If storage fails afterwards, the file is orphaned (logged, cleanable later) but
+        no post ever points at missing media. The reverse order could leave broken posts.
+        """
+        post = await self.get_post(post_id)
+        media = StoredMedia(
+            public_id=post.media_public_id,
+            url=post.media_url,
+            media_type=post.media_type,
+            format=post.media_format,
+            bytes=post.media_bytes,
+        )
+        await self.posts.delete(post)
+        await self.session.commit()
+        await self._delete_media_quietly(media)
+
     async def list_posts(self, *, limit: int, cursor: str | None = None) -> PostPage:
         before = decode_cursor(cursor) if cursor else None
         # Fetch one extra row to learn whether another page exists without a COUNT query.

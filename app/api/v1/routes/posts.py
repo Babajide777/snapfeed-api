@@ -74,3 +74,13 @@ async def list_posts(
 )
 async def get_post(post_id: uuid.UUID, service: PostServiceDep) -> PostRead:
     return PostRead.from_model(await service.get_post(post_id))
+
+
+@router.delete(
+    "/{post_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Delete a post and its media",
+    responses=error_responses(status.HTTP_404_NOT_FOUND),
+)
+async def delete_post(post_id: uuid.UUID, service: PostServiceDep) -> None:
+    await service.delete_post(post_id)

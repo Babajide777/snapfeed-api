@@ -23,6 +23,10 @@ class PostRepository:
     async def get(self, post_id: uuid.UUID) -> Post | None:
         return await self.session.get(Post, post_id)
 
+    async def delete(self, post: Post) -> None:
+        await self.session.delete(post)
+        await self.session.flush()
+
     async def list_newest(self, *, limit: int, before: Cursor | None = None) -> Sequence[Post]:
         stmt = select(Post).order_by(Post.created_at.desc(), Post.id.desc()).limit(limit)
         if before is not None:
