@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import (
 
 from app.core.config import Settings
 from app.main import create_app
+from tests.fakes import InMemoryMediaStorage
 
 # Tests never read DATABASE_URL, so they can't touch a dev or prod database by accident.
 TEST_DATABASE_URL = os.environ.get(
@@ -86,8 +87,16 @@ async def db_session(db_connection: AsyncConnection) -> AsyncIterator[AsyncSessi
 
 
 @pytest.fixture
-def app(settings: Settings, db_connection: AsyncConnection) -> FastAPI:
+def media_storage() -> InMemoryMediaStorage:
+    return InMemoryMediaStorage()
+
+
+@pytest.fixture
+def app(
+    settings: Settings, db_connection: AsyncConnection, media_storage: InMemoryMediaStorage
+) -> FastAPI:
     app = create_app(settings)
+    app.state.media_storage = media_storage
     # Sessions join the test transaction; their commits become savepoint releases,
     # so tests run real commit paths and still leave the database untouched.
     app.state.sessionmaker = async_sessionmaker(

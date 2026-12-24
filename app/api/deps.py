@@ -9,6 +9,7 @@ from app.core.config import Settings
 from app.core.exceptions import UnsupportedMediaTypeError
 from app.db.session import get_session
 from app.services.post import PostService
+from app.storage import MediaStorage
 
 
 def get_app_settings(request: Request) -> Settings:
@@ -19,6 +20,14 @@ def get_app_settings(request: Request) -> Settings:
 
 SettingsDep = Annotated[Settings, Depends(get_app_settings)]
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
+
+
+def get_media_storage(request: Request) -> MediaStorage:
+    storage: MediaStorage = request.app.state.media_storage
+    return storage
+
+
+MediaStorageDep = Annotated[MediaStorage, Depends(get_media_storage)]
 
 
 def get_post_service(session: SessionDep) -> PostService:

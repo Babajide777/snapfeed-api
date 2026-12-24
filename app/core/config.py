@@ -3,7 +3,7 @@
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field, PostgresDsn
+from pydantic import Field, PostgresDsn, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 Environment = Literal["local", "test", "staging", "production"]
@@ -36,9 +36,30 @@ class Settings(BaseSettings):
     db_pool_timeout_seconds: float = Field(default=30.0, gt=0)
     db_echo: bool = False
 
+    # Media storage (Cloudinary). Uploads return 503 until all three are set.
+    cloudinary_cloud_name: str | None = None
+    cloudinary_api_key: str | None = None
+    cloudinary_api_secret: SecretStr | None = None
+    cloudinary_folder: str = "snapfeed/posts"
+    cloudinary_timeout_seconds: float = Field(default=60.0, gt=0)
+
+    # Defaults match Cloudinary's free-plan per-file limits.
+    max_image_bytes: int = Field(default=10 * 1024 * 1024, gt=0)
+    max_video_bytes: int = Field(default=100 * 1024 * 1024, gt=0)
+
     @property
     def is_production(self) -> bool:
         return self.environment == "production"
+
+    @property
+    def cloudinary_configured(self) -> bool:
+        return bool(
+            self.cloudinary_cloud_name and self.cloudinary_api_key and self.cloudinary_api_secret
+        )
+
+    @property
+    def max_upload_bytes(self) -> int:
+        return max(self.max_image_bytes, self.max_video_bytes)
 
     @property
     def docs_enabled(self) -> bool:
