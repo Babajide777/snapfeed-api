@@ -1,7 +1,19 @@
-from sqlalchemy import BigInteger, CheckConstraint, Enum, Float, Index, Integer, String
-from sqlalchemy.orm import Mapped, mapped_column
+import uuid
+
+from sqlalchemy import (
+    BigInteger,
+    CheckConstraint,
+    Enum,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+)
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
+from app.models.user import User
 from app.storage.base import MediaType
 
 CAPTION_MAX_LENGTH = 2200
@@ -9,6 +21,14 @@ CAPTION_MAX_LENGTH = 2200
 
 class Post(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "posts"
+
+    # RESTRICT, not CASCADE: a database cascade would skip the media cleanup that the
+    # service runs, so deleting an account must delete its posts through the app.
+    owner_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="RESTRICT"), index=True
+    )
+    # Always loaded with the post (one join), so responses can show the author.
+    owner: Mapped[User] = relationship(lazy="joined", innerjoin=True)
 
     caption: Mapped[str | None] = mapped_column(String(CAPTION_MAX_LENGTH))
 

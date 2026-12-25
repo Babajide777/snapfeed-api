@@ -42,9 +42,15 @@ class MediaRead(BaseModel):
     duration_seconds: float | None = Field(description="Videos only.")
 
 
+class AuthorRead(BaseModel):
+    id: uuid.UUID
+    display_name: str
+
+
 class PostRead(BaseModel):
     id: uuid.UUID
     caption: str | None
+    author: AuthorRead
     media: MediaRead
     created_at: datetime
     updated_at: datetime
@@ -54,6 +60,7 @@ class PostRead(BaseModel):
         return cls(
             id=post.id,
             caption=post.caption,
+            author=AuthorRead(id=post.owner.id, display_name=post.owner.display_name),
             media=MediaRead(
                 url=post.media_url,
                 type=post.media_type,

@@ -17,6 +17,7 @@ from app.core.middleware import (
     MaxBodySizeMiddleware,
     RequestContextMiddleware,
 )
+from app.core.security.tokens import TokenSigner, resolve_jwt_secret
 from app.db.session import create_engine, create_sessionmaker
 from app.jobs.media.scheduler import CeleryMediaJobs
 from app.storage import build_media_storage
@@ -56,6 +57,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.sessionmaker = create_sessionmaker(app.state.engine)
     app.state.media_storage = build_media_storage(settings)
     app.state.media_jobs = CeleryMediaJobs()
+    app.state.token_signer = TokenSigner(settings, resolve_jwt_secret(settings))
+    if settings.jwt_secret_key is None:
+        logger.warning("jwt_secret_generated", hint="set JWT_SECRET_KEY to keep tokens valid")
     if not settings.cloudinary_configured:
         logger.warning("media_storage_not_configured")
 

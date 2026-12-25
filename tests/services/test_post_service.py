@@ -10,6 +10,7 @@ from structlog.testing import capture_logs
 from app.core.config import Settings
 from app.core.exceptions import NotFoundError, StorageError
 from app.models.post import Post
+from app.models.user import User
 from app.schemas.post import PostCreate
 from app.services.post import PostService
 from app.storage.base import MediaType
@@ -17,6 +18,14 @@ from tests import factories as f
 from tests.fakes import InMemoryMediaJobs, InMemoryMediaStorage
 
 pytestmark = pytest.mark.anyio
+
+
+@pytest.fixture
+async def owner(db_session: AsyncSession) -> User:
+    user = f.build_user(display_name="Owner")
+    db_session.add(user)
+    await db_session.flush()
+    return user
 
 
 @pytest.fixture
@@ -30,10 +39,13 @@ def service(
 
 
 async def test_create_post_uploads_then_persists(
-    service: PostService, media_storage: InMemoryMediaStorage
+    owner: User, service: PostService, media_storage: InMemoryMediaStorage
 ) -> None:
     post = await service.create_post(
-        PostCreate(caption="  Hello Bradford  "), file=io.BytesIO(f.MP4), filename="clip.mp4"
+        PostCreate(caption="  Hello Bradford  "),
+        owner=owner,
+        file=io.BytesIO(f.MP4),
+        filename="clip.mp4",
     )
 
     assert post.caption == "Hello Bradford"
@@ -43,27 +55,29 @@ async def test_create_post_uploads_then_persists(
     assert (await service.get_post(post.id)).id == post.id
 
 
-async def test_create_post_stores_blank_caption_as_null(service: PostService) -> None:
+async def test_create_post_stores_blank_caption_as_null(owner: User, service: PostService) -> None:
     post = await service.create_post(
-        PostCreate(caption="   "), file=io.BytesIO(f.PNG), filename="a.png"
+        PostCreate(caption="   "), owner=owner, file=io.BytesIO(f.PNG), filename="a.png"
     )
 
     assert post.caption is None
 
 
 async def test_failed_upload_writes_nothing(
-    service: PostService, media_storage: InMemoryMediaStorage, db_session: AsyncSession
+    owner: User, service: PostService, media_storage: InMemoryMediaStorage, db_session: AsyncSession
 ) -> None:
     media_storage.fail_uploads = True
 
     with pytest.raises(StorageError):
-        await service.create_post(PostCreate(), file=io.BytesIO(f.PNG), filename="a.png")
+        await service.create_post(
+            PostCreate(), owner=owner, file=io.BytesIO(f.PNG), filename="a.png"
+        )
 
     assert (await db_session.scalars(select(Post))).all() == []
 
 
 async def test_failed_insert_queues_deletion_of_the_uploaded_file(
-    service: PostService, media_jobs: InMemoryMediaJobs, db_session: AsyncSession
+    owner: User, service: PostService, media_jobs: InMemoryMediaJobs, db_session: AsyncSession
 ) -> None:
     existing = f.build_post(media_public_id="snapfeed/posts/test-1")
     db_session.add(existing)
@@ -71,13 +85,15 @@ async def test_failed_insert_queues_deletion_of_the_uploaded_file(
 
     # The fake hands out "snapfeed/posts/test-1" first, so the insert hits the unique key.
     with pytest.raises(Exception, match="uq_posts_media_public_id"):
-        await service.create_post(PostCreate(), file=io.BytesIO(f.PNG), filename="a.png")
+        await service.create_post(
+            PostCreate(), owner=owner, file=io.BytesIO(f.PNG), filename="a.png"
+        )
 
     assert media_jobs.scheduled_deletes == ["snapfeed/posts/test-1"]
 
 
 async def test_failed_insert_survives_a_failing_enqueue(
-    service: PostService, media_jobs: InMemoryMediaJobs, db_session: AsyncSession
+    owner: User, service: PostService, media_jobs: InMemoryMediaJobs, db_session: AsyncSession
 ) -> None:
     db_session.add(f.build_post(media_public_id="snapfeed/posts/test-1"))
     await db_session.flush()
@@ -85,7 +101,9 @@ async def test_failed_insert_survives_a_failing_enqueue(
 
     # The original database error still surfaces, not the enqueue failure.
     with pytest.raises(Exception, match="uq_posts_media_public_id"):
-        await service.create_post(PostCreate(), file=io.BytesIO(f.PNG), filename="a.png")
+        await service.create_post(
+            PostCreate(), owner=owner, file=io.BytesIO(f.PNG), filename="a.png"
+        )
 
 
 async def test_get_post_raises_not_found(service: PostService) -> None:
@@ -137,9 +155,14 @@ async def test_list_posts_returns_newest_first(
 
 
 async def test_delete_post_removes_row_then_queues_media_delete(
-    service: PostService, media_storage: InMemoryMediaStorage, media_jobs: InMemoryMediaJobs
+    owner: User,
+    service: PostService,
+    media_storage: InMemoryMediaStorage,
+    media_jobs: InMemoryMediaJobs,
 ) -> None:
-    post = await service.create_post(PostCreate(), file=io.BytesIO(f.PNG), filename="a.png")
+    post = await service.create_post(
+        PostCreate(), owner=owner, file=io.BytesIO(f.PNG), filename="a.png"
+    )
 
     await service.delete_post(post.id)
 
@@ -150,9 +173,11 @@ async def test_delete_post_removes_row_then_queues_media_delete(
 
 
 async def test_delete_post_succeeds_and_logs_orphan_if_enqueue_fails(
-    service: PostService, media_jobs: InMemoryMediaJobs
+    owner: User, service: PostService, media_jobs: InMemoryMediaJobs
 ) -> None:
-    post = await service.create_post(PostCreate(), file=io.BytesIO(f.PNG), filename="a.png")
+    post = await service.create_post(
+        PostCreate(), owner=owner, file=io.BytesIO(f.PNG), filename="a.png"
+    )
     media_jobs.fail = True
 
     with capture_logs() as logs:

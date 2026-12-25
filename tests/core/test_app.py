@@ -3,6 +3,7 @@
 import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
+from pydantic import SecretStr
 
 from app.core.config import Settings
 from app.core.exceptions import NotFoundError
@@ -83,7 +84,9 @@ async def test_app_error_and_unhandled_error_envelopes(app: FastAPI) -> None:
 
 
 async def test_docs_disabled_in_production() -> None:
-    app = create_app(Settings(environment="production", log_level="WARNING"))
+    app = create_app(
+        Settings(environment="production", log_level="WARNING", jwt_secret_key=SecretStr("s" * 48))
+    )
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
         assert (await client.get("/docs")).status_code == 404
