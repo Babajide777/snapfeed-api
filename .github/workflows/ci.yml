@@ -58,3 +58,68 @@ jobs:
           ENVIRONMENT: test
           TEST_DATABASE_URL: postgresql+asyncpg://snapfeed:snapfeed@localhost:5432/snapfeed_test
         run: uv run pytest --cov --cov-report=term-missing
+
+  docker:
+    name: Docker image and full stack
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build image
+        run: docker build --target runtime -t snapfeed-api:ci .
+
+      - name: Image runs as a non-root user
+        run: test "$(docker run --rm snapfeed-api:ci id -u)" = "10001"
+
+      - name: Image loads the API, the worker and the migrations
+        run: |
+          docker run --rm snapfeed-api:ci python -c "import app.main"
+          docker run --rm snapfeed-api:ci celery -A app.jobs.celery_app report > /dev/null
+          docker run --rm snapfeed-api:ci alembic history > /dev/null
+
+      - name: Start the full stack
+        run: |
+          cp .env.example .env
+          docker compose up -d --build api worker
+
+      - name: API is ready (database migrated and reachable)
+        run: |
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8000/ready; then exit 0; fi
+            sleep 2
+          done
+          docker compose logs migrate api
+          exit 1
+
+      - name: Worker processes a queued media.delete job
+        run: |
+          id=$(docker compose exec -T db psql -U snapfeed -d snapfeed -tAc \
+            "INSERT INTO posts (id, media_public_id, media_url, media_type, media_format, media_bytes)
+             VALUES (gen_random_uuid(), 'ci/smoke', 'https://x/ci.png', 'image', 'png', 1)
+             RETURNING id" | head -1)
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X DELETE http://127.0.0.1:8000/api/v1/posts/$id)" = "204"
+          for i in $(seq 1 30); do
+            if docker compose logs worker | grep -q "media.delete.*succeeded"; then exit 0; fi
+            sleep 2
+          done
+          docker compose logs api worker
+          exit 1
+
+      - name: Worker health check passes
+        run: |
+          for i in $(seq 1 20); do
+            status=$(docker inspect -f '{{.State.Health.Status}}' "$(docker compose ps -q worker)")
+            [ "$status" = "healthy" ] && exit 0
+            sleep 5
+          done
+          echo "worker health: $status"; exit 1
+
+      - name: Logs on failure
+        if: failure()
+        run: docker compose logs
+
+      - name: Tear down
+        if: always()
+        run: docker compose down -v
