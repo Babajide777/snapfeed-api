@@ -63,12 +63,13 @@ The `Dockerfile` builds one image for both roles. It runs as a non-root user, lo
 
 ```bash
 docker build -t snapfeed-api .
-docker run snapfeed-api alembic upgrade head                           # run once per release
-docker run -p 8000:8000 snapfeed-api                                   # API
-docker run snapfeed-api celery -A app.jobs.celery_app worker --loglevel=INFO   # worker
+docker run --env-file prod.env snapfeed-api alembic upgrade head        # run once per release
+docker run --env-file prod.env -p 8000:8000 snapfeed-api                # API
+docker run --env-file prod.env snapfeed-api celery -A app.jobs.celery_app worker --loglevel=INFO
 ```
 
-Supply configuration through environment variables (`DATABASE_URL`, `REDIS_URL` and `CLOUDINARY_*`).
+Supply configuration through environment variables (`DATABASE_URL`, `REDIS_URL`, `JWT_SECRET_KEY` and `CLOUDINARY_*`).
+The image won't start without `JWT_SECRET_KEY`.
 `WEB_CONCURRENCY` sets the number of API processes, and `FORWARDED_ALLOW_IPS` should be your load balancer's address.
 
 ### Background jobs
