@@ -14,30 +14,62 @@ A production-grade media-sharing API: image and video posts stored on Cloudinary
 | 2 | Posts API on PostgreSQL: async SQLAlchemy, Alembic, cursor pagination | ✅ |
 | 3 | Image and video uploads (Cloudinary) and post deletion | ✅ |
 | 4 | Background jobs: Celery and Redis | ✅ |
-| 5 | JWT authentication | ⏳ |
-| 6 | Owner-scoped authorisation | ⏳ |
-| 7 | Containerised API | ⏳ |
+| 5 | Containerised API and worker | ✅ |
+| 6 | JWT authentication | ⏳ |
+| 7 | Owner-scoped authorisation | ⏳ |
 | 8 | Streamlit frontend | ⏳ |
 | 9 | Streaming AI captions | ⏳ |
 
 ## Getting started
 
-Requires [uv](https://docs.astral.sh/uv/) (it installs Python 3.13 for you) and Docker.
+Requires Docker. Everything runs in Compose: Postgres, Redis, a one-off migration step,
+the API and the Celery worker.
 
 ```bash
-uv sync
 cp .env.example .env               # set POSTGRES_PASSWORD and the CLOUDINARY_* keys
-docker compose up -d db redis      # Postgres 17 (plus snapfeed_test) and Redis
-uv run alembic upgrade head        # apply migrations
-uv run uvicorn app.main:app --reload
-
-# in a second terminal: the background-job worker
-uv run celery -A app.jobs.celery_app worker --loglevel=INFO
+docker compose up -d --build       # db, redis, migrate, api, worker
+docker compose logs -f api worker  # follow the logs
 ```
 
 - API docs: http://localhost:8000/docs
 - Liveness: `GET /health`
 - Readiness: `GET /ready` (checks the database)
+
+**Live reload:** `docker compose up --watch` syncs changes in `app/` into the containers.
+The API reloads, the worker restarts, and editing `uv.lock` rebuilds the image.
+
+**Dev tools:** `docker compose --profile tools up -d` also starts pgAdmin
+(http://localhost:5050) and Flower (http://localhost:5555). Add `COMPOSE_PROFILES=tools`
+to `.env` to start them every time.
+
+### Running outside Docker
+
+For debugging, or a faster test loop:
+
+```bash
+uv sync
+docker compose up -d db redis
+uv run alembic upgrade head
+uv run uvicorn app.main:app --reload
+uv run celery -A app.jobs.celery_app worker --loglevel=INFO   # add --pool=solo on Windows
+```
+
+Stop the `api` and `worker` containers first (`docker compose stop api worker`) so the ports don't clash.
+
+### Production image
+
+The `Dockerfile` builds one image for both roles. It runs as a non-root user, logs JSON, and has
+`ENVIRONMENT=production`, so the docs are disabled.
+
+```bash
+docker build -t snapfeed-api .
+docker run snapfeed-api alembic upgrade head                           # run once per release
+docker run -p 8000:8000 snapfeed-api                                   # API
+docker run snapfeed-api celery -A app.jobs.celery_app worker --loglevel=INFO   # worker
+```
+
+Supply configuration through environment variables (`DATABASE_URL`, `REDIS_URL` and `CLOUDINARY_*`).
+`WEB_CONCURRENCY` sets the number of API processes, and `FORWARDED_ALLOW_IPS` should be your load balancer's address.
 
 ### Background jobs
 
@@ -50,6 +82,7 @@ such as `MediaJobs`, so they never import Celery.
 | `media.delete` | a post is deleted, or saving a new post fails after its upload | idempotent; up to 8 retries with exponential backoff and jitter (capped at 10 minutes) |
 
 Jobs are acknowledged only after they finish, so a worker crash redelivers the job rather than losing it.
+The worker runs in Compose. Without one, jobs wait safely in Redis until a worker starts.
 If Redis is unreachable, the request still succeeds and the file is logged as `orphaned_media`.
 For a dashboard, `docker compose --profile tools up -d` starts Flower at http://localhost:5555.
 
@@ -98,7 +131,7 @@ CI fails if a model changes without a matching migration.
 
 ```bash
 uv run pre-commit install        # run lint, format and type checks on every commit
-uv run pytest --cov              # needs the Compose db; CI fails below 90% coverage
+uv run pytest --cov              # needs `docker compose up -d db`; CI fails below 90% coverage
 uv run ruff check . && uv run ruff format .
 uv run mypy
 ```
