@@ -11,6 +11,7 @@ from app.core.config import Settings
 from app.core.exceptions import NotFoundError
 from app.core.logging import get_logger
 from app.core.pagination import decode_cursor, encode_cursor
+from app.jobs.media.scheduler import MediaJobs
 from app.models.post import Post
 from app.repositories.post import PostRepository
 from app.schemas.post import PostCreate
@@ -27,9 +28,16 @@ class PostPage:
 
 
 class PostService:
-    def __init__(self, session: AsyncSession, storage: MediaStorage, settings: Settings) -> None:
+    def __init__(
+        self,
+        session: AsyncSession,
+        storage: MediaStorage,
+        jobs: MediaJobs,
+        settings: Settings,
+    ) -> None:
         self.session = session
         self.storage = storage
+        self.jobs = jobs
         self.settings = settings
         self.posts = PostRepository(session)
 
@@ -40,9 +48,9 @@ class PostService:
             post = await self.posts.add(_post_from(data, media))
             await self.session.commit()
         except Exception:
-            # The file is stored but the post isn't: remove the orphan, then re-raise.
+            # The file is stored but the post isn't: queue the orphan's removal, then re-raise.
             await self.session.rollback()
-            await self._delete_media_quietly(media)
+            await self._schedule_media_delete(media)
             raise
         return post
 
@@ -53,10 +61,10 @@ class PostService:
         return post
 
     async def delete_post(self, post_id: uuid.UUID) -> None:
-        """Delete the row first, then the file.
+        """Delete the row, commit, then queue the file's deletion as a background job.
 
-        If storage fails afterwards, the file is orphaned (logged, cleanable later) but
-        no post ever points at missing media. The reverse order could leave broken posts.
+        The job is queued only after the commit, so it never runs for a delete that was
+        rolled back, and no post can point at missing media. The job retries on its own.
         """
         post = await self.get_post(post_id)
         media = StoredMedia(
@@ -68,7 +76,7 @@ class PostService:
         )
         await self.posts.delete(post)
         await self.session.commit()
-        await self._delete_media_quietly(media)
+        await self._schedule_media_delete(media)
 
     async def list_posts(self, *, limit: int, cursor: str | None = None) -> PostPage:
         before = decode_cursor(cursor) if cursor else None
@@ -78,12 +86,13 @@ class PostService:
         next_cursor = encode_cursor(items[-1].created_at, items[-1].id) if has_more else None
         return PostPage(items=items, next_cursor=next_cursor)
 
-    async def _delete_media_quietly(self, media: StoredMedia) -> None:
+    async def _schedule_media_delete(self, media: StoredMedia) -> None:
         try:
-            await self.storage.delete(media.public_id, media_type=media.media_type)
+            await self.jobs.schedule_delete(media)
         except Exception:
-            # Never mask the original error. The log line is the cleanup record.
-            logger.exception("orphaned_media", public_id=media.public_id)
+            # Never fail the request (or mask an original error) over cleanup. The log
+            # line is the record for manual cleanup.
+            logger.exception("orphaned_media", public_id=media.public_id, reason="enqueue_failed")
 
 
 def _post_from(data: PostCreate, media: StoredMedia) -> Post:

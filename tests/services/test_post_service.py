@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from structlog.testing import capture_logs
 
 from app.core.config import Settings
 from app.core.exceptions import NotFoundError, StorageError
@@ -13,16 +14,19 @@ from app.schemas.post import PostCreate
 from app.services.post import PostService
 from app.storage.base import MediaType
 from tests import factories as f
-from tests.fakes import InMemoryMediaStorage
+from tests.fakes import InMemoryMediaJobs, InMemoryMediaStorage
 
 pytestmark = pytest.mark.anyio
 
 
 @pytest.fixture
 def service(
-    db_session: AsyncSession, media_storage: InMemoryMediaStorage, settings: Settings
+    db_session: AsyncSession,
+    media_storage: InMemoryMediaStorage,
+    media_jobs: InMemoryMediaJobs,
+    settings: Settings,
 ) -> PostService:
-    return PostService(db_session, media_storage, settings)
+    return PostService(db_session, media_storage, media_jobs, settings)
 
 
 async def test_create_post_uploads_then_persists(
@@ -58,8 +62,8 @@ async def test_failed_upload_writes_nothing(
     assert (await db_session.scalars(select(Post))).all() == []
 
 
-async def test_failed_insert_deletes_the_uploaded_file(
-    service: PostService, media_storage: InMemoryMediaStorage, db_session: AsyncSession
+async def test_failed_insert_queues_deletion_of_the_uploaded_file(
+    service: PostService, media_jobs: InMemoryMediaJobs, db_session: AsyncSession
 ) -> None:
     existing = f.build_post(media_public_id="snapfeed/posts/test-1")
     db_session.add(existing)
@@ -69,17 +73,17 @@ async def test_failed_insert_deletes_the_uploaded_file(
     with pytest.raises(Exception, match="uq_posts_media_public_id"):
         await service.create_post(PostCreate(), file=io.BytesIO(f.PNG), filename="a.png")
 
-    assert media_storage.deleted == ["snapfeed/posts/test-1"]
+    assert media_jobs.scheduled_deletes == ["snapfeed/posts/test-1"]
 
 
-async def test_failed_insert_survives_a_failing_cleanup(
-    service: PostService, media_storage: InMemoryMediaStorage, db_session: AsyncSession
+async def test_failed_insert_survives_a_failing_enqueue(
+    service: PostService, media_jobs: InMemoryMediaJobs, db_session: AsyncSession
 ) -> None:
     db_session.add(f.build_post(media_public_id="snapfeed/posts/test-1"))
     await db_session.flush()
-    media_storage.fail_deletes = True
+    media_jobs.fail = True
 
-    # The original database error still surfaces, not the cleanup failure.
+    # The original database error still surfaces, not the enqueue failure.
     with pytest.raises(Exception, match="uq_posts_media_public_id"):
         await service.create_post(PostCreate(), file=io.BytesIO(f.PNG), filename="a.png")
 
@@ -132,8 +136,8 @@ async def test_list_posts_returns_newest_first(
     assert [p.caption for p in page.items] == ["day 2", "day 1", "day 0"]
 
 
-async def test_delete_post_removes_row_then_media(
-    service: PostService, media_storage: InMemoryMediaStorage
+async def test_delete_post_removes_row_then_queues_media_delete(
+    service: PostService, media_storage: InMemoryMediaStorage, media_jobs: InMemoryMediaJobs
 ) -> None:
     post = await service.create_post(PostCreate(), file=io.BytesIO(f.PNG), filename="a.png")
 
@@ -141,19 +145,24 @@ async def test_delete_post_removes_row_then_media(
 
     with pytest.raises(NotFoundError):
         await service.get_post(post.id)
-    assert media_storage.deleted == [post.media_public_id]
+    assert media_jobs.scheduled_deletes == [post.media_public_id]
+    assert media_storage.deleted == []  # the worker does the deleting, not the request
 
 
-async def test_delete_post_succeeds_even_if_media_cleanup_fails(
-    service: PostService, media_storage: InMemoryMediaStorage
+async def test_delete_post_succeeds_and_logs_orphan_if_enqueue_fails(
+    service: PostService, media_jobs: InMemoryMediaJobs
 ) -> None:
     post = await service.create_post(PostCreate(), file=io.BytesIO(f.PNG), filename="a.png")
-    media_storage.fail_deletes = True
+    media_jobs.fail = True
 
-    await service.delete_post(post.id)  # orphaned file is logged, not raised
+    with capture_logs() as logs:
+        await service.delete_post(post.id)
 
     with pytest.raises(NotFoundError):
         await service.get_post(post.id)
+    orphan = next(e for e in logs if e["event"] == "orphaned_media")
+    assert orphan["public_id"] == post.media_public_id
+    assert orphan["reason"] == "enqueue_failed"
 
 
 async def test_delete_missing_post_raises_not_found(service: PostService) -> None:

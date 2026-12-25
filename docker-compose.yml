@@ -25,6 +25,35 @@ services:
       timeout: 3s
       retries: 10
 
+  # Celery broker. Run the worker locally: uv run celery -A app.jobs.celery_app worker
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    # Appendonly persists queued jobs across Redis restarts.
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # Celery dashboard at http://localhost:5555. Opt-in: docker compose --profile tools up -d
+  flower:
+    image: mher/flower:2.0
+    profiles: ["tools"]
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+    environment:
+      CELERY_BROKER_URL: redis://redis:6379/0
+    ports:
+      - "127.0.0.1:${FLOWER_PORT:-5555}:5555"
+
   # Database GUI at http://localhost:5050. Opt-in: docker compose --profile tools up -d
   pgadmin:
     image: dpage/pgadmin4:9
@@ -51,3 +80,4 @@ services:
 volumes:
   pgdata:
   pgadmin:
+  redisdata:

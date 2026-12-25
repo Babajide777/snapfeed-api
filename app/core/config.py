@@ -3,7 +3,7 @@
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field, PostgresDsn, SecretStr
+from pydantic import Field, PostgresDsn, RedisDsn, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 Environment = Literal["local", "test", "staging", "production"]
@@ -35,6 +35,11 @@ class Settings(BaseSettings):
     db_max_overflow: int = Field(default=10, ge=0)
     db_pool_timeout_seconds: float = Field(default=30.0, gt=0)
     db_echo: bool = False
+
+    # Background jobs (Celery). Redis is the broker; task results aren't stored.
+    redis_url: RedisDsn = RedisDsn("redis://localhost:6379/0")
+    # Enqueueing gives up after this long so a Redis outage can't stall requests.
+    job_enqueue_timeout_seconds: float = Field(default=2.0, gt=0)
 
     # Media storage (Cloudinary). Uploads return 503 until all three are set.
     cloudinary_cloud_name: str | None = None
