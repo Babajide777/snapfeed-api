@@ -12,8 +12,13 @@ from app.api.v1.router import api_v1_router
 from app.core.config import Settings, get_settings
 from app.core.exceptions import register_exception_handlers
 from app.core.logging import configure_logging, get_logger
-from app.core.middleware import REQUEST_ID_HEADER, RequestContextMiddleware
+from app.core.middleware import (
+    REQUEST_ID_HEADER,
+    MaxBodySizeMiddleware,
+    RequestContextMiddleware,
+)
 from app.db.session import create_engine, create_sessionmaker
+from app.storage import build_media_storage
 
 logger = get_logger(__name__)
 
@@ -48,6 +53,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.settings = settings
     app.state.engine = create_engine(settings)
     app.state.sessionmaker = create_sessionmaker(app.state.engine)
+    app.state.media_storage = build_media_storage(settings)
+    if not settings.cloudinary_configured:
+        logger.warning("media_storage_not_configured")
 
     # Middleware order: the last one added runs first, so request context wraps everything.
     if settings.cors_origins:
@@ -59,6 +67,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             allow_headers=["Authorization", "Content-Type", REQUEST_ID_HEADER],
             expose_headers=[REQUEST_ID_HEADER],
         )
+    app.add_middleware(MaxBodySizeMiddleware, max_bytes=settings.max_request_body_bytes)
     app.add_middleware(RequestContextMiddleware)
 
     register_exception_handlers(app)

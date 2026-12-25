@@ -44,6 +44,25 @@ class UnsupportedMediaTypeError(AppError):
     code = "unsupported_media_type"
 
 
+class PayloadTooLargeError(AppError):
+    status_code = status.HTTP_413_CONTENT_TOO_LARGE
+    code = "payload_too_large"
+
+
+class StorageError(AppError):
+    """The media storage provider failed or rejected the request."""
+
+    status_code = status.HTTP_502_BAD_GATEWAY
+    code = "storage_error"
+
+
+class StorageUnavailableError(AppError):
+    """Media storage isn't configured in this environment."""
+
+    status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+    code = "storage_unavailable"
+
+
 class PermissionDeniedError(AppError):
     status_code = status.HTTP_403_FORBIDDEN
     code = "forbidden"
