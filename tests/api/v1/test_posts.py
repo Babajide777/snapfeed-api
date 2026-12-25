@@ -7,7 +7,7 @@ from httpx import AsyncClient
 
 from app.schemas.error import ErrorResponse
 from tests import factories as f
-from tests.fakes import InMemoryMediaStorage
+from tests.fakes import InMemoryMediaJobs, InMemoryMediaStorage
 
 pytestmark = pytest.mark.anyio
 
@@ -226,7 +226,7 @@ async def test_list_posts_rejects_invalid_cursor(client: AsyncClient) -> None:
 # ---------------------------------------------------------------- delete
 
 
-async def test_delete_post(client: AsyncClient, media_storage: InMemoryMediaStorage) -> None:
+async def test_delete_post(client: AsyncClient, media_jobs: InMemoryMediaJobs) -> None:
     created = await _create(client)
 
     response = await client.delete(f"{POSTS}/{created['id']}")
@@ -234,7 +234,18 @@ async def test_delete_post(client: AsyncClient, media_storage: InMemoryMediaStor
     assert response.status_code == 204
     assert response.content == b""
     assert (await client.get(f"{POSTS}/{created['id']}")).status_code == 404
-    assert media_storage.files == {}
+    assert media_jobs.scheduled_deletes == ["snapfeed/posts/test-1"]
+
+
+async def test_delete_post_succeeds_when_queue_is_down(
+    client: AsyncClient, media_jobs: InMemoryMediaJobs
+) -> None:
+    created = await _create(client)
+    media_jobs.fail = True
+
+    response = await client.delete(f"{POSTS}/{created['id']}")
+
+    assert response.status_code == 204
 
 
 async def test_delete_post_not_found(client: AsyncClient) -> None:

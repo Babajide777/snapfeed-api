@@ -18,6 +18,7 @@ from app.core.middleware import (
     RequestContextMiddleware,
 )
 from app.db.session import create_engine, create_sessionmaker
+from app.jobs.media.scheduler import CeleryMediaJobs
 from app.storage import build_media_storage
 
 logger = get_logger(__name__)
@@ -54,6 +55,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.engine = create_engine(settings)
     app.state.sessionmaker = create_sessionmaker(app.state.engine)
     app.state.media_storage = build_media_storage(settings)
+    app.state.media_jobs = CeleryMediaJobs()
     if not settings.cloudinary_configured:
         logger.warning("media_storage_not_configured")
 

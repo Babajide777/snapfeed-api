@@ -40,3 +40,16 @@ class InMemoryMediaStorage:
             raise StorageError("Media deletion failed.")
         self.files.pop(public_id, None)
         self.deleted.append(public_id)
+
+
+@dataclass
+class InMemoryMediaJobs:
+    """Records queued jobs instead of sending them to Redis."""
+
+    scheduled_deletes: list[str] = field(default_factory=list)
+    fail: bool = False
+
+    async def schedule_delete(self, media: StoredMedia) -> None:
+        if self.fail:
+            raise ConnectionError("Redis is unreachable.")
+        self.scheduled_deletes.append(media.public_id)

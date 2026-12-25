@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import Settings
 from app.core.exceptions import UnsupportedMediaTypeError
 from app.db.session import get_session
+from app.jobs.media.scheduler import MediaJobs
 from app.services.post import PostService
 from app.storage import MediaStorage
 
@@ -31,10 +32,18 @@ def get_media_storage(request: Request) -> MediaStorage:
 MediaStorageDep = Annotated[MediaStorage, Depends(get_media_storage)]
 
 
+def get_media_jobs(request: Request) -> MediaJobs:
+    jobs: MediaJobs = request.app.state.media_jobs
+    return jobs
+
+
+MediaJobsDep = Annotated[MediaJobs, Depends(get_media_jobs)]
+
+
 def get_post_service(
-    session: SessionDep, storage: MediaStorageDep, settings: SettingsDep
+    session: SessionDep, storage: MediaStorageDep, jobs: MediaJobsDep, settings: SettingsDep
 ) -> PostService:
-    return PostService(session, storage, settings)
+    return PostService(session, storage, jobs, settings)
 
 
 PostServiceDep = Annotated[PostService, Depends(get_post_service)]

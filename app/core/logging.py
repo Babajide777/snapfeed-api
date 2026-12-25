@@ -30,7 +30,8 @@ def configure_logging(settings: Settings) -> None:
         ],
         logger_factory=structlog.stdlib.LoggerFactory(),
         wrapper_class=structlog.stdlib.BoundLogger,
-        cache_logger_on_first_use=True,
+        # Caching is a production speed-up; tests need uncached loggers to capture logs.
+        cache_logger_on_first_use=settings.environment != "test",
     )
 
     formatter = structlog.stdlib.ProcessorFormatter(
