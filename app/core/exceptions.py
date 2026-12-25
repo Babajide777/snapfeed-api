@@ -4,6 +4,7 @@
 """
 
 from collections.abc import Mapping
+from types import MappingProxyType
 from typing import Any
 
 from fastapi import FastAPI, Request, status
@@ -22,6 +23,7 @@ class AppError(Exception):
 
     status_code: int = status.HTTP_400_BAD_REQUEST
     code: str = "bad_request"
+    headers: Mapping[str, str] | None = None
 
     def __init__(self, message: str, *, details: Any = None) -> None:
         super().__init__(message)
@@ -61,6 +63,14 @@ class StorageUnavailableError(AppError):
 
     status_code = status.HTTP_503_SERVICE_UNAVAILABLE
     code = "storage_unavailable"
+
+
+class AuthenticationError(AppError):
+    """Missing, invalid or expired credentials. Clients should (re-)authenticate."""
+
+    status_code = status.HTTP_401_UNAUTHORIZED
+    code = "unauthorized"
+    headers: Mapping[str, str] | None = MappingProxyType({"WWW-Authenticate": "Bearer"})
 
 
 class PermissionDeniedError(AppError):
@@ -108,6 +118,7 @@ async def app_error_handler(request: Request, exc: Exception) -> JSONResponse:
         code=exc.code,
         message=exc.message,
         details=exc.details,
+        headers=exc.headers,
     )
 
 

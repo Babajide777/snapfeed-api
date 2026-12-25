@@ -3,7 +3,7 @@
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field, PostgresDsn, RedisDsn, SecretStr
+from pydantic import Field, PostgresDsn, RedisDsn, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 Environment = Literal["local", "test", "staging", "production"]
@@ -36,6 +36,15 @@ class Settings(BaseSettings):
     db_pool_timeout_seconds: float = Field(default=30.0, gt=0)
     db_echo: bool = False
 
+    # Authentication. JWT_SECRET_KEY is required outside local/test; locally a random
+    # key is generated at startup (tokens then stop working when the API restarts).
+    jwt_secret_key: SecretStr | None = Field(default=None, min_length=32)
+    jwt_algorithm: Literal["HS256", "HS384", "HS512"] = "HS256"
+    jwt_issuer: str = "snapfeed-api"
+    jwt_audience: str = "snapfeed"
+    access_token_ttl_minutes: int = Field(default=15, ge=1, le=60)
+    refresh_token_ttl_days: int = Field(default=30, ge=1, le=90)
+
     # Background jobs (Celery). Redis is the broker; task results aren't stored.
     redis_url: RedisDsn = RedisDsn("redis://localhost:6379/0")
     # Enqueueing gives up after this long so a Redis outage can't stall requests.
@@ -55,6 +64,12 @@ class Settings(BaseSettings):
     @property
     def is_production(self) -> bool:
         return self.environment == "production"
+
+    @model_validator(mode="after")
+    def _require_jwt_secret_when_deployed(self) -> "Settings":
+        if self.environment in {"staging", "production"} and self.jwt_secret_key is None:
+            raise ValueError("JWT_SECRET_KEY must be set in staging and production.")
+        return self
 
     @property
     def cloudinary_configured(self) -> bool:
