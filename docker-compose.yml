@@ -5,7 +5,79 @@ name: snapfeed
 # falling back to a known default. Ports bind to 127.0.0.1 so nothing is
 # reachable from other machines on your network.
 
+# Shared by migrate, api and worker: one image, three roles.
+x-app: &app
+  build:
+    context: .
+    target: runtime
+  image: snapfeed-api:local
+  env_file:
+    - path: .env
+      required: false
+  environment: &app-env
+    # Containers reach Postgres and Redis by service name, not localhost.
+    DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-snapfeed}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:-snapfeed}
+    REDIS_URL: redis://redis:6379/0
+    ENVIRONMENT: ${ENVIRONMENT:-local}
+    LOG_JSON: ${LOG_JSON:-false}
+  restart: unless-stopped
+
 services:
+  # Applies Alembic migrations, then exits. api and worker wait for it to succeed.
+  migrate:
+    <<: *app
+    command: ["alembic", "upgrade", "head"]
+    restart: "no"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    <<: *app
+    # --reload plus the watch below give live code reloading in local development.
+    # The image's default command (no reload) is what runs in production.
+    command:
+      ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload",
+       "--reload-dir", "app"]
+    ports:
+      - "127.0.0.1:${API_PORT:-8000}:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    develop:
+      watch:
+        - action: sync
+          path: ./app
+          target: /app/app
+        - action: rebuild
+          path: uv.lock
+
+  worker:
+    <<: *app
+    command: ["celery", "-A", "app.jobs.celery_app", "worker", "--loglevel=INFO"]
+    # Celery finishes in-flight jobs on SIGTERM (warm shutdown); give it time to.
+    stop_grace_period: 60s
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A app.jobs.celery_app inspect ping -d celery@$$HOSTNAME --timeout 5 >/dev/null"]
+      interval: 30s
+      timeout: 15s
+      start_period: 20s
+      retries: 3
+    develop:
+      watch:
+        - action: sync+restart
+          path: ./app
+          target: /app/app
+        - action: rebuild
+          path: uv.lock
+
   db:
     image: postgres:17-alpine
     restart: unless-stopped
@@ -25,7 +97,7 @@ services:
       timeout: 3s
       retries: 10
 
-  # Celery broker. Run the worker locally: uv run celery -A app.jobs.celery_app worker
+  # Celery broker.
   redis:
     image: redis:7-alpine
     restart: unless-stopped
