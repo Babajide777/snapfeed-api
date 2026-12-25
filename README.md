@@ -4,7 +4,7 @@
 
 A production-grade media-sharing API: image and video posts stored on Cloudinary, JWT authentication, and streaming AI-generated captions.
 
-**Stack:** FastAPI · Pydantic v2 · async SQLAlchemy · PostgreSQL · Alembic · Cloudinary · Docker · uv
+**Stack:** FastAPI · Pydantic v2 · async SQLAlchemy · PostgreSQL · Alembic · Celery · Redis · Cloudinary · Docker · uv
 
 ## Status
 
@@ -13,11 +13,12 @@ A production-grade media-sharing API: image and video posts stored on Cloudinary
 | 1 | Project scaffold: config, logging, error handling, health checks, tests, CI | ✅ |
 | 2 | Posts API on PostgreSQL: async SQLAlchemy, Alembic, cursor pagination | ✅ |
 | 3 | Image and video uploads (Cloudinary) and post deletion | ✅ |
-| 4 | JWT authentication | ⏳ |
-| 5 | Owner-scoped authorisation | ⏳ |
-| 6 | Containerised API | ⏳ |
-| 7 | Streamlit frontend | ⏳ |
-| 8 | Streaming AI captions | ⏳ |
+| 4 | Background jobs: Celery and Redis | ✅ |
+| 5 | JWT authentication | ⏳ |
+| 6 | Owner-scoped authorisation | ⏳ |
+| 7 | Containerised API | ⏳ |
+| 8 | Streamlit frontend | ⏳ |
+| 9 | Streaming AI captions | ⏳ |
 
 ## Getting started
 
@@ -26,14 +27,31 @@ Requires [uv](https://docs.astral.sh/uv/) (it installs Python 3.13 for you) and 
 ```bash
 uv sync
 cp .env.example .env               # set POSTGRES_PASSWORD and the CLOUDINARY_* keys
-docker compose up -d db            # Postgres 17, plus a snapfeed_test database
+docker compose up -d db redis      # Postgres 17 (plus snapfeed_test) and Redis
 uv run alembic upgrade head        # apply migrations
 uv run uvicorn app.main:app --reload
+
+# in a second terminal: the background-job worker
+uv run celery -A app.jobs.celery_app worker --loglevel=INFO
 ```
 
 - API docs: http://localhost:8000/docs
 - Liveness: `GET /health`
 - Readiness: `GET /ready` (checks the database)
+
+### Background jobs
+
+Slow or retryable work runs in a Celery worker, with Redis as the broker. Jobs live in
+`app/jobs/`, one subpackage per job type. Services queue them through small protocols
+such as `MediaJobs`, so they never import Celery.
+
+| Job | Queued when | Behaviour |
+|---|---|---|
+| `media.delete` | a post is deleted, or saving a new post fails after its upload | idempotent; up to 8 retries with exponential backoff and jitter (capped at 10 minutes) |
+
+Jobs are acknowledged only after they finish, so a worker crash redelivers the job rather than losing it.
+If Redis is unreachable, the request still succeeds and the file is logged as `orphaned_media`.
+For a dashboard, `docker compose --profile tools up -d` starts Flower at http://localhost:5555.
 
 ### Database GUI (pgAdmin)
 
@@ -63,7 +81,7 @@ curl -F "file=@photo.jpg" -F "caption=Sunset over the Pennines" http://localhost
 
 - **Types:** JPEG, PNG, GIF, WebP, MP4, MOV and WebM. The type is detected from the file's bytes; its name and declared Content-Type are ignored.
 - **Limits:** 10 MB per image and 100 MB per video by default (`MAX_IMAGE_BYTES`, `MAX_VIDEO_BYTES`). Bodies over the largest limit are refused with `413` before they're read.
-- **Consistency:** the file is uploaded first, then the post is saved; if saving fails, the file is deleted. Deleting a post removes the row first, then the file, so a post never points at missing media.
+- **Consistency:** the file is uploaded first, then the post is saved; if saving fails, the file's deletion is queued. Deleting a post commits the row's removal first, then queues the file's deletion, so a post never points at missing media.
 - **Storage** sits behind a `MediaStorage` interface (`app/storage/`), so Cloudinary can be swapped out without touching the posts code.
 
 ## Migrations
@@ -98,6 +116,7 @@ app/
 │       └── routes/    # one module per resource
 ├── core/              # config, logging, middleware, exceptions, pagination
 ├── db/                # declarative base, engine and session
+├── jobs/              # Celery app; one subpackage per job type (media/)
 ├── models/            # SQLAlchemy ORM models
 ├── repositories/      # data-access layer
 ├── schemas/           # Pydantic request and response models
