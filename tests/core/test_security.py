@@ -141,3 +141,12 @@ def test_configured_secret_is_used_and_local_secret_is_random() -> None:
     assert resolve_jwt_secret(configured) == SECRET
     local = Settings(environment="local")
     assert resolve_jwt_secret(local) != resolve_jwt_secret(local)
+
+
+@pytest.mark.parametrize("blank", ["", "   "])
+def test_blank_jwt_secret_counts_as_unset(blank: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("JWT_SECRET_KEY", blank)
+
+    assert Settings(environment="local").jwt_secret_key is None
+    with pytest.raises(ValidationError, match="JWT_SECRET_KEY must be set"):
+        Settings(environment="production")

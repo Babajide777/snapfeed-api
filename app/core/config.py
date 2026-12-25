@@ -3,7 +3,14 @@
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field, PostgresDsn, RedisDsn, SecretStr, model_validator
+from pydantic import (
+    Field,
+    PostgresDsn,
+    RedisDsn,
+    SecretStr,
+    field_validator,
+    model_validator,
+)
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 Environment = Literal["local", "test", "staging", "production"]
@@ -64,6 +71,14 @@ class Settings(BaseSettings):
     @property
     def is_production(self) -> bool:
         return self.environment == "production"
+
+    @field_validator("jwt_secret_key", mode="before")
+    @classmethod
+    def _blank_secret_means_unset(cls, value: object) -> object:
+        # `JWT_SECRET_KEY=` (as copied from .env.example) means "not set", not "".
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
 
     @model_validator(mode="after")
     def _require_jwt_secret_when_deployed(self) -> "Settings":
