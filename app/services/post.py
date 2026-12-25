@@ -13,6 +13,7 @@ from app.core.logging import get_logger
 from app.core.pagination import decode_cursor, encode_cursor
 from app.jobs.media.scheduler import MediaJobs
 from app.models.post import Post
+from app.models.user import User
 from app.repositories.post import PostRepository
 from app.schemas.post import PostCreate
 from app.services.media import validate_upload
@@ -41,11 +42,13 @@ class PostService:
         self.settings = settings
         self.posts = PostRepository(session)
 
-    async def create_post(self, data: PostCreate, *, file: BinaryIO, filename: str) -> Post:
+    async def create_post(
+        self, data: PostCreate, *, owner: User, file: BinaryIO, filename: str
+    ) -> Post:
         detected = validate_upload(file, self.settings)
         media = await self.storage.upload(file, filename=filename, media_type=detected.media_type)
         try:
-            post = await self.posts.add(_post_from(data, media))
+            post = await self.posts.add(_post_from(data, media, owner=owner))
             await self.session.commit()
         except Exception:
             # The file is stored but the post isn't: queue the orphan's removal, then re-raise.
@@ -95,8 +98,9 @@ class PostService:
             logger.exception("orphaned_media", public_id=media.public_id, reason="enqueue_failed")
 
 
-def _post_from(data: PostCreate, media: StoredMedia) -> Post:
+def _post_from(data: PostCreate, media: StoredMedia, *, owner: User) -> Post:
     return Post(
+        owner=owner,
         caption=data.caption,
         media_public_id=media.public_id,
         media_url=media.url,

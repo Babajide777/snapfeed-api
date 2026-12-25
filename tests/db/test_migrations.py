@@ -42,12 +42,29 @@ def test_media_migration_refuses_to_run_over_media_less_posts() -> None:
 
 def test_media_migration_downgrade_refuses_to_drop_null_captions() -> None:
     config = alembic_config()
-    _execute(
-        "INSERT INTO posts (id, media_public_id, media_url, media_type, media_format, media_bytes)"
-        " VALUES (gen_random_uuid(), 'p', 'https://x', 'image', 'png', 1)"
-    )
+    command.downgrade(config, "dd22159f1e54")  # media posts, before owners
     try:
+        _execute(
+            "INSERT INTO posts (id, media_public_id, media_url, media_type, media_format,"
+            " media_bytes) VALUES (gen_random_uuid(), 'p', 'https://x', 'image', 'png', 1)"
+        )
         with pytest.raises(RuntimeError, match="without a caption"):
             command.downgrade(config, "bc85c007b2ec")
     finally:
         _execute("DELETE FROM posts")
+        command.upgrade(config, "head")
+
+
+def test_owner_migration_refuses_to_run_over_ownerless_posts() -> None:
+    config = alembic_config()
+    command.downgrade(config, "83789df554e6")  # users exist, posts have no owner yet
+    try:
+        _execute(
+            "INSERT INTO posts (id, media_public_id, media_url, media_type, media_format,"
+            " media_bytes) VALUES (gen_random_uuid(), 'p', 'https://x', 'image', 'png', 1)"
+        )
+        with pytest.raises(RuntimeError, match="rows without an owner"):
+            command.upgrade(config, "head")
+    finally:
+        _execute("DELETE FROM posts")
+        command.upgrade(config, "head")

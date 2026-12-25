@@ -93,13 +93,21 @@ jobs:
           docker compose logs migrate api
           exit 1
 
-      - name: Worker processes a queued media.delete job
+      - name: Auth works and the worker processes a queued media.delete job
         run: |
+          api=http://127.0.0.1:8000/api/v1
+          curl -fsS -X POST $api/auth/register -H 'Content-Type: application/json' \
+            -d '{"email":"ci@example.com","password":"ci-password-123","display_name":"CI"}' > /dev/null
+          token=$(curl -fsS -X POST $api/auth/login \
+            -d 'username=ci@example.com&password=ci-password-123' | jq -r .access_token)
+          owner=$(curl -fsS $api/users/me -H "Authorization: Bearer $token" | jq -r .id)
           id=$(docker compose exec -T db psql -U snapfeed -d snapfeed -tAc \
-            "INSERT INTO posts (id, media_public_id, media_url, media_type, media_format, media_bytes)
-             VALUES (gen_random_uuid(), 'ci/smoke', 'https://x/ci.png', 'image', 'png', 1)
+            "INSERT INTO posts (id, owner_id, media_public_id, media_url, media_type, media_format, media_bytes)
+             VALUES (gen_random_uuid(), '$owner', 'ci/smoke', 'https://x/ci.png', 'image', 'png', 1)
              RETURNING id" | head -1)
-          test "$(curl -s -o /dev/null -w '%{http_code}' -X DELETE http://127.0.0.1:8000/api/v1/posts/$id)" = "204"
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X DELETE $api/posts/$id)" = "401"
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X DELETE $api/posts/$id \
+            -H "Authorization: Bearer $token")" = "204"
           for i in $(seq 1 30); do
             if docker compose logs worker | grep -q "media.delete.*succeeded"; then exit 0; fi
             sleep 2

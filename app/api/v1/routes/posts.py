@@ -3,7 +3,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, Form, Query, Request, Response, UploadFile, status
 
-from app.api.deps import PostServiceDep, require_multipart
+from app.api.deps import CurrentUserDep, PostServiceDep, require_multipart
 from app.api.responses import error_responses
 from app.schemas.pagination import CursorPage
 from app.schemas.post import PostCreate, PostRead
@@ -28,6 +28,7 @@ MAX_PAGE_SIZE = 100
     dependencies=[Depends(require_multipart)],
     responses=error_responses(
         status.HTTP_400_BAD_REQUEST,
+        status.HTTP_401_UNAUTHORIZED,
         status.HTTP_413_CONTENT_TOO_LARGE,
         status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
         status.HTTP_502_BAD_GATEWAY,
@@ -39,9 +40,12 @@ async def create_post(
     data: Annotated[PostCreate, Form()],
     request: Request,
     response: Response,
+    user: CurrentUserDep,
     service: PostServiceDep,
 ) -> PostRead:
-    post = await service.create_post(data, file=file.file, filename=file.filename or "upload")
+    post = await service.create_post(
+        data, owner=user, file=file.file, filename=file.filename or "upload"
+    )
     response.headers["Location"] = str(request.url_for("get_post", post_id=post.id))
     return PostRead.from_model(post)
 
@@ -80,7 +84,7 @@ async def get_post(post_id: uuid.UUID, service: PostServiceDep) -> PostRead:
     "/{post_id}",
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Delete a post and its media",
-    responses=error_responses(status.HTTP_404_NOT_FOUND),
+    responses=error_responses(status.HTTP_401_UNAUTHORIZED, status.HTTP_404_NOT_FOUND),
 )
-async def delete_post(post_id: uuid.UUID, service: PostServiceDep) -> None:
+async def delete_post(post_id: uuid.UUID, _user: CurrentUserDep, service: PostServiceDep) -> None:
     await service.delete_post(post_id)

@@ -55,7 +55,7 @@ select = [
     "C4",       # comprehensions
     "PL",       # pylint subset
 ]
-ignore = ["PLR0913"]
+ignore = ["PLR0913", "PLR0917"]  # FastAPI handlers take many injected parameters
 
 [tool.ruff.lint.isort]
 known-first-party = ["app", "tests"]
