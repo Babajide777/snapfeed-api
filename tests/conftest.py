@@ -123,3 +123,29 @@ async def client(app: FastAPI) -> AsyncIterator[AsyncClient]:
     async with AsyncClient(transport=transport, base_url="http://test") as ac:
         yield ac
     await app.state.engine.dispose()
+
+
+# ---------------------------------------------------------------- authentication helpers
+
+PASSWORD = "correct-horse-battery"
+
+
+async def register_and_login(
+    client: AsyncClient, email: str = "ada@example.com", display_name: str = "Ada"
+) -> dict[str, str]:
+    """Creates an account and returns its token response."""
+    created = await client.post(
+        "/api/v1/auth/register",
+        json={"email": email, "password": PASSWORD, "display_name": display_name},
+    )
+    assert created.status_code == 201, created.text
+    login = await client.post("/api/v1/auth/login", data={"username": email, "password": PASSWORD})
+    assert login.status_code == 200, login.text
+    tokens: dict[str, str] = login.json()
+    return tokens
+
+
+@pytest.fixture
+async def auth_headers(client: AsyncClient) -> dict[str, str]:
+    tokens = await register_and_login(client)
+    return {"Authorization": f"Bearer {tokens['access_token']}"}
