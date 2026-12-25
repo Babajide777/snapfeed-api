@@ -4,7 +4,7 @@
 
 A production-grade media-sharing API: image and video posts stored on Cloudinary, JWT authentication, and streaming AI-generated captions.
 
-**Stack:** FastAPI · Pydantic v2 · async SQLAlchemy · PostgreSQL · Alembic · Celery · Redis · Cloudinary · Docker · uv
+**Stack:** FastAPI · Pydantic v2 · async SQLAlchemy · PostgreSQL · Alembic · Celery · Redis · Cloudinary · JWT (PyJWT) · Argon2 · Docker · uv
 
 ## Status
 
@@ -15,7 +15,7 @@ A production-grade media-sharing API: image and video posts stored on Cloudinary
 | 3 | Image and video uploads (Cloudinary) and post deletion | ✅ |
 | 4 | Background jobs: Celery and Redis | ✅ |
 | 5 | Containerised API and worker | ✅ |
-| 6 | JWT authentication | ⏳ |
+| 6 | JWT authentication with rotating refresh tokens | ✅ |
 | 7 | Owner-scoped authorisation | ⏳ |
 | 8 | Streamlit frontend | ⏳ |
 | 9 | Streaming AI captions | ⏳ |
@@ -99,16 +99,38 @@ and every Compose port is bound to `127.0.0.1`.
 
 ## API
 
-| Method | Path | Description |
-|---|---|---|
-| `POST` | `/api/v1/posts` | Multipart upload: `file` (required) and `caption` (optional). Returns `201` with a `Location` header. |
-| `GET` | `/api/v1/posts?limit=20&cursor=…` | Newest-first feed with keyset pagination. Pass `next_cursor` back as `cursor`. |
-| `GET` | `/api/v1/posts/{post_id}` | Fetch one post. |
-| `DELETE` | `/api/v1/posts/{post_id}` | Delete a post and its file. Returns `204`. |
+| Method | Path | Auth | Description |
+|---|---|---|---|
+| `POST` | `/api/v1/auth/register` | — | Create an account (JSON). Returns `201`, or `409` if the email is taken. |
+| `POST` | `/api/v1/auth/login` | — | OAuth2 password form (`username` = email). Returns an access and refresh token pair. |
+| `POST` | `/api/v1/auth/refresh` | — | Exchange a refresh token for a new pair. The old refresh token stops working. |
+| `POST` | `/api/v1/auth/logout` | — | End the session a refresh token belongs to. Returns `204`. |
+| `GET` | `/api/v1/users/me` | Bearer | The authenticated user. |
+| `POST` | `/api/v1/posts` | Bearer | Multipart upload: `file` (required) and `caption` (optional). Returns `201` with a `Location` header. |
+| `GET` | `/api/v1/posts?limit=20&cursor=…` | — | Newest-first feed with keyset pagination. Pass `next_cursor` back as `cursor`. |
+| `GET` | `/api/v1/posts/{post_id}` | — | Fetch one post. |
+| `DELETE` | `/api/v1/posts/{post_id}` | Bearer | Delete a post and its file. Returns `204`. |
+
+In `/docs`, use **Authorize** with your email and password. Swagger then sends the token automatically.
 
 ```bash
-curl -F "file=@photo.jpg" -F "caption=Sunset over the Pennines" http://localhost:8000/api/v1/posts
+curl -X POST localhost:8000/api/v1/auth/register -H 'Content-Type: application/json' \
+  -d '{"email":"ada@example.com","password":"correct-horse-battery","display_name":"Ada"}'
+TOKEN=$(curl -s -X POST localhost:8000/api/v1/auth/login \
+  -d 'username=ada@example.com&password=correct-horse-battery' | jq -r .access_token)
+curl -H "Authorization: Bearer $TOKEN" -F "file=@photo.jpg" -F "caption=Sunset" \
+  localhost:8000/api/v1/posts
 ```
+
+### Authentication
+
+- **Passwords** are hashed with Argon2id. Hashes made with older parameters are upgraded on the next login.
+- **Login failures** return the same `401` whether the email doesn't exist or the password is wrong. Unknown emails still run a hash, so response timing doesn't reveal which emails exist.
+- **Access tokens** are HS256 JWTs that last 15 minutes. Each carries `iss`, `aud`, `exp` and a `type` claim, and decoding pins the algorithm.
+- **Refresh tokens** are random strings that last 30 days. Only their SHA-256 hash is stored.
+- **Rotation:** every refresh revokes the presented token and issues a new one, under a row lock so two simultaneous refreshes can't both succeed.
+- **Reuse detection:** replaying an already-rotated refresh token revokes the whole session, because it means someone else has a copy.
+- **Secrets:** `JWT_SECRET_KEY` is required in staging and production, and the app refuses to start without it.
 
 ### Media uploads
 
@@ -148,6 +170,7 @@ app/
 │       ├── router.py  # aggregates v1 resource routers
 │       └── routes/    # one module per resource
 ├── core/              # config, logging, middleware, exceptions, pagination
+│   └── security/      # password hashing and token signing
 ├── db/                # declarative base, engine and session
 ├── jobs/              # Celery app; one subpackage per job type (media/)
 ├── models/            # SQLAlchemy ORM models
