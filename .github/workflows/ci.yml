@@ -99,7 +99,7 @@ jobs:
           docker compose logs migrate api
           exit 1
 
-      - name: Auth works and the worker processes a queued media.delete job
+      - name: Auth and ownership work, and the worker processes a queued media.delete job
         run: |
           api=http://127.0.0.1:8000/api/v1
           curl -fsS -X POST $api/auth/register -H 'Content-Type: application/json' \
@@ -112,6 +112,12 @@ jobs:
              VALUES (gen_random_uuid(), '$owner', 'ci/smoke', 'https://x/ci.png', 'image', 'png', 1)
              RETURNING id" | head -1)
           test "$(curl -s -o /dev/null -w '%{http_code}' -X DELETE $api/posts/$id)" = "401"
+          curl -fsS -X POST $api/auth/register -H 'Content-Type: application/json' \
+            -d '{"email":"eve@example.com","password":"eve-password-123","display_name":"Eve"}' > /dev/null
+          other=$(curl -fsS -X POST $api/auth/login \
+            -d 'username=eve@example.com&password=eve-password-123' | jq -r .access_token)
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X DELETE $api/posts/$id \
+            -H "Authorization: Bearer $other")" = "403"
           test "$(curl -s -o /dev/null -w '%{http_code}' -X DELETE $api/posts/$id \
             -H "Authorization: Bearer $token")" = "204"
           for i in $(seq 1 30); do

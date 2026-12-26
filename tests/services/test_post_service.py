@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from structlog.testing import capture_logs
 
 from app.core.config import Settings
-from app.core.exceptions import NotFoundError, StorageError
+from app.core.exceptions import NotFoundError, PermissionDeniedError, StorageError
 from app.models.post import Post
 from app.models.user import User
 from app.schemas.post import PostCreate
@@ -164,7 +164,7 @@ async def test_delete_post_removes_row_then_queues_media_delete(
         PostCreate(), owner=owner, file=io.BytesIO(f.PNG), filename="a.png"
     )
 
-    await service.delete_post(post.id)
+    await service.delete_post(post.id, actor=owner)
 
     with pytest.raises(NotFoundError):
         await service.get_post(post.id)
@@ -181,7 +181,7 @@ async def test_delete_post_succeeds_and_logs_orphan_if_enqueue_fails(
     media_jobs.fail = True
 
     with capture_logs() as logs:
-        await service.delete_post(post.id)
+        await service.delete_post(post.id, actor=owner)
 
     with pytest.raises(NotFoundError):
         await service.get_post(post.id)
@@ -190,6 +190,28 @@ async def test_delete_post_succeeds_and_logs_orphan_if_enqueue_fails(
     assert orphan["reason"] == "enqueue_failed"
 
 
-async def test_delete_missing_post_raises_not_found(service: PostService) -> None:
+async def test_delete_missing_post_raises_not_found(service: PostService, owner: User) -> None:
     with pytest.raises(NotFoundError):
-        await service.delete_post(uuid.uuid4())
+        await service.delete_post(uuid.uuid4(), actor=owner)
+
+
+async def test_only_the_owner_can_delete(
+    service: PostService,
+    owner: User,
+    media_jobs: InMemoryMediaJobs,
+    db_session: AsyncSession,
+) -> None:
+    post = await service.create_post(
+        PostCreate(), owner=owner, file=io.BytesIO(f.PNG), filename="a.png"
+    )
+    intruder = f.build_user(display_name="Intruder")
+    db_session.add(intruder)
+    await db_session.flush()
+
+    with capture_logs() as logs, pytest.raises(PermissionDeniedError):
+        await service.delete_post(post.id, actor=intruder)
+
+    assert (await service.get_post(post.id)).id == post.id  # still there
+    assert media_jobs.scheduled_deletes == []  # and its file untouched
+    denied = next(e for e in logs if e["event"] == "post_delete_forbidden")
+    assert denied["actor_id"] == str(intruder.id)

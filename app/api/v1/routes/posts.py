@@ -83,8 +83,10 @@ async def get_post(post_id: uuid.UUID, service: PostServiceDep) -> PostRead:
 @router.delete(
     "/{post_id}",
     status_code=status.HTTP_204_NO_CONTENT,
-    summary="Delete a post and its media",
-    responses=error_responses(status.HTTP_401_UNAUTHORIZED, status.HTTP_404_NOT_FOUND),
+    summary="Delete one of your posts and its media",
+    responses=error_responses(
+        status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN, status.HTTP_404_NOT_FOUND
+    ),
 )
-async def delete_post(post_id: uuid.UUID, _user: CurrentUserDep, service: PostServiceDep) -> None:
-    await service.delete_post(post_id)
+async def delete_post(post_id: uuid.UUID, user: CurrentUserDep, service: PostServiceDep) -> None:
+    await service.delete_post(post_id, actor=user)

@@ -16,7 +16,7 @@ A production-grade media-sharing API: image and video posts stored on Cloudinary
 | 4 | Background jobs: Celery and Redis | ✅ |
 | 5 | Containerised API and worker | ✅ |
 | 6 | JWT authentication with rotating refresh tokens | ✅ |
-| 7 | Owner-scoped authorisation | ⏳ |
+| 7 | Owner-scoped authorisation | ✅ |
 | 8 | Streamlit frontend | ⏳ |
 | 9 | Streaming AI captions | ⏳ |
 
@@ -110,7 +110,7 @@ and every Compose port is bound to `127.0.0.1`.
 | `POST` | `/api/v1/posts` | Bearer | Multipart upload: `file` (required) and `caption` (optional). Returns `201` with a `Location` header. |
 | `GET` | `/api/v1/posts?limit=20&cursor=…` | — | Newest-first feed with keyset pagination. Pass `next_cursor` back as `cursor`. |
 | `GET` | `/api/v1/posts/{post_id}` | — | Fetch one post. |
-| `DELETE` | `/api/v1/posts/{post_id}` | Bearer | Delete a post and its file. Returns `204`. |
+| `DELETE` | `/api/v1/posts/{post_id}` | Bearer (owner) | Delete one of your posts and its file. Returns `204`, or `403` for someone else's post. |
 
 In `/docs`, use **Authorize** with your email and password. Swagger then sends the token automatically.
 
@@ -131,6 +131,7 @@ curl -H "Authorization: Bearer $TOKEN" -F "file=@photo.jpg" -F "caption=Sunset" 
 - **Refresh tokens** are random strings that last 30 days. Only their SHA-256 hash is stored.
 - **Rotation:** every refresh revokes the presented token and issues a new one, under a row lock so two simultaneous refreshes can't both succeed.
 - **Reuse detection:** replaying an already-rotated refresh token revokes the whole session, because it means someone else has a copy.
+- **Authorisation** rules live in `app/policies/`, one module per resource. Services call them, so every rule is in one place. Today, only a post's owner can delete it; anyone else gets `403`. That's `403` rather than `404` because posts are public, so hiding their existence would protect nothing.
 - **Secrets:** `JWT_SECRET_KEY` is required in staging and production, and the app refuses to start without it.
 
 ### Media uploads
@@ -175,6 +176,7 @@ app/
 ├── db/                # declarative base, engine and session
 ├── jobs/              # Celery app; one subpackage per job type (media/)
 ├── models/            # SQLAlchemy ORM models
+├── policies/          # authorisation rules, one module per resource
 ├── repositories/      # data-access layer
 ├── schemas/           # Pydantic request and response models
 └── services/          # business logic
