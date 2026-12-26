@@ -7,6 +7,7 @@ from httpx import AsyncClient
 
 from app.schemas.error import ErrorResponse
 from tests import factories as f
+from tests.conftest import register_and_login
 from tests.fakes import InMemoryMediaJobs, InMemoryMediaStorage
 
 pytestmark = pytest.mark.anyio
@@ -297,6 +298,38 @@ async def test_delete_requires_authentication(
     response = await client.delete(f"{POSTS}/{created['id']}")
 
     assert response.status_code == 401
+
+
+async def test_cannot_delete_someone_elses_post(
+    client: AsyncClient, auth_headers: dict[str, str], media_jobs: InMemoryMediaJobs
+) -> None:
+    created = await _create(client, auth_headers)
+    other = await register_and_login(client, email="eve@example.com", display_name="Eve")
+
+    response = await client.delete(
+        f"{POSTS}/{created['id']}", headers={"Authorization": f"Bearer {other['access_token']}"}
+    )
+
+    assert response.status_code == 403
+    error = response.json()["error"]
+    assert error["code"] == "forbidden"
+    assert error["message"] == "You can only delete your own posts."
+    assert (await client.get(f"{POSTS}/{created['id']}")).status_code == 200
+    assert media_jobs.scheduled_deletes == []
+
+
+async def test_owner_can_still_delete_after_a_forbidden_attempt(
+    client: AsyncClient, auth_headers: dict[str, str]
+) -> None:
+    created = await _create(client, auth_headers)
+    other = await register_and_login(client, email="eve@example.com", display_name="Eve")
+    await client.delete(
+        f"{POSTS}/{created['id']}", headers={"Authorization": f"Bearer {other['access_token']}"}
+    )
+
+    response = await client.delete(f"{POSTS}/{created['id']}", headers=auth_headers)
+
+    assert response.status_code == 204
 
 
 async def test_reads_are_public(client: AsyncClient, auth_headers: dict[str, str]) -> None:

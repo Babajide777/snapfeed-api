@@ -14,6 +14,7 @@ from app.core.pagination import decode_cursor, encode_cursor
 from app.jobs.media.scheduler import MediaJobs
 from app.models.post import Post
 from app.models.user import User
+from app.policies import posts as post_policy
 from app.repositories.post import PostRepository
 from app.schemas.post import PostCreate
 from app.services.media import validate_upload
@@ -63,13 +64,15 @@ class PostService:
             raise NotFoundError("Post not found.", details={"post_id": str(post_id)})
         return post
 
-    async def delete_post(self, post_id: uuid.UUID) -> None:
+    async def delete_post(self, post_id: uuid.UUID, *, actor: User) -> None:
         """Delete the row, commit, then queue the file's deletion as a background job.
 
-        The job is queued only after the commit, so it never runs for a delete that was
-        rolled back, and no post can point at missing media. The job retries on its own.
+        Only the post's owner may delete it (403 otherwise). The job is queued only after
+        the commit, so it never runs for a delete that was rolled back, and no post can
+        point at missing media. The job retries on its own.
         """
         post = await self.get_post(post_id)
+        post_policy.ensure_can_delete(actor, post)
         media = StoredMedia(
             public_id=post.media_public_id,
             url=post.media_url,

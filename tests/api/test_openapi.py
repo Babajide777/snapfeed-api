@@ -45,7 +45,7 @@ def test_every_documented_v1_error_uses_the_envelope(spec: dict[str, Any]) -> No
         ),
         ("/api/v1/posts", "get", {"200", "400", "422", "500"}),
         ("/api/v1/posts/{post_id}", "get", {"200", "404", "422", "500"}),
-        ("/api/v1/posts/{post_id}", "delete", {"204", "401", "404", "422", "500"}),
+        ("/api/v1/posts/{post_id}", "delete", {"204", "401", "403", "404", "422", "500"}),
         ("/api/v1/auth/register", "post", {"201", "409", "415", "422", "500"}),
         ("/api/v1/auth/login", "post", {"200", "401", "415", "422", "500"}),
         ("/api/v1/auth/refresh", "post", {"200", "401", "415", "422", "500"}),
